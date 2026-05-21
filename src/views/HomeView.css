@@ -1,0 +1,98 @@
+.home-view .welcome-header {
+  margin-bottom: 2rem;
+}
+
+.home-view .welcome-header h2 {
+  margin: 0;
+  font-size: 1.8rem;
+  font-weight: 600;
+}
+
+.home-view .welcome-header p {
+  margin: 0.25rem 0 0 0;
+  color: var(--text-color);
+  opacity: 0.7;
+}
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2rem;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+/* Mobile layout - stack vertically */
+@media (max-width: 768px) {
+  .dashboard-grid {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+  }
+}
+
+/* Large desktop layout - 2x2 grid with larger gaps */
+@media (min-width: 1200px) {
+  .dashboard-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 2.5rem;
+  }
+}
+
+.dashboard-widget {
+  background-color: var(--secondary-bg);
+  padding: 1.5rem;
+  border-radius: 20px;
+  box-shadow: var(--shadow-sm);
+  transition: background-color var(--transition-base), box-shadow var(--transition-base), transform var(--transition-base);
+  display: flex;
+  flex-direction: column;
+  min-height: 300px;
+}
+
+.home-view {
+  position: relative;
+}
+
+.dashboard-widget:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+
+.dashboard-widget h3 {
+  margin-top: 0;
+  margin-bottom: 1.5rem;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 0.75rem;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.tasks-widget {
+  max-height: 400px; 
+  overflow-y: auto;
+}
+
+.tasks-widget > div {
+  box-shadow: none;
+  padding: 0;
+}
+
+.pomodoro-widget > div {
+  box-shadow: none;
+  padding: 0;
+}
+
+.widget-placeholder {
+  flex-grow: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--text-color);
+  opacity: 0.6;
+  font-style: italic;
+  padding: 1rem;
+  border: 2px dashed var(--border-color);
+  border-radius: 10px;
+  min-height: 200px;
+}

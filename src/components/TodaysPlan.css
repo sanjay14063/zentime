@@ -1,0 +1,73 @@
+.today-plan-shell {
+  animation: fadeInPlan 220ms ease;
+}
+
+.today-plan-hero {
+  backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-sm);
+}
+
+.today-plan-timeline {
+  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  background: var(--secondary-bg);
+}
+
+.today-plan-block {
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast), filter var(--transition-fast);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+}
+
+.today-plan-block:hover {
+  box-shadow: var(--shadow-md);
+  filter: saturate(1.06);
+  border-color: var(--border-hover);
+}
+
+.today-plan-modal-card {
+  box-shadow: var(--shadow-lg);
+}
+
+.today-plan-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 600;
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast), opacity var(--transition-fast);
+}
+
+.today-plan-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+
+.today-plan-btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.today-plan-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.today-plan-btn-primary {
+  background: var(--button-primary-bg) !important;
+}
+
+.today-plan-btn-secondary {
+  background: var(--secondary-bg) !important;
+}
+
+@keyframes fadeInPlan {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

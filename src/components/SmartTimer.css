@@ -1,0 +1,31 @@
+/* SmartTimer.css */
+
+.smart-timer-container {
+    /* You can add more global styles here if not fully handled by Tailwind */
+  }
+  
+  .timer-display {
+    /* Specific styles for the large timer numbers */
+    letter-spacing: 2px; /* A bit of spacing for readability */
+  }
+  
+  .timer-controls button {
+    /* Ensuring consistent button sizing and alignment */
+    min-width: 100px; /* Give buttons a consistent width */
+  }
+  
+  /* Responsive adjustments */
+  @media (max-width: 640px) {
+    .timer-display {
+      font-size: 4rem; /* Smaller on very small screens */
+    }
+    .timer-controls {
+      flex-direction: column; /* Stack buttons vertically on small screens */
+      gap: 0.75rem; /* Space between stacked buttons */
+    }
+    .timer-controls button {
+      width: 100%; /* Full width for stacked buttons */
+      min-width: unset;
+    }
+  }
+  

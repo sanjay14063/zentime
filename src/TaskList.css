@@ -1,0 +1,126 @@
+.task-list-container {
+  background-color: var(--secondary-bg);
+  padding: 2rem;
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  transition: background-color var(--transition-speed), box-shadow var(--transition-speed);
+}
+
+.task-list-container h2 {
+  margin-top: 0;
+  color: var(--text-color);
+}
+
+.task-list-container form {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.task-list-container input[type="text"] {
+  flex-grow: 1;
+  padding: 0.8rem;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--primary-bg);
+  color: var(--text-color);
+  transition: border-color var(--transition-speed), background var(--transition-speed);
+}
+
+.task-list-container input[type="text"]:focus {
+  outline: none;
+  border-color: var(--accent-color-blue);
+}
+
+.task-list-container button {
+  background: var(--accent-color-purple);
+  color: white;
+  border: none;
+  padding: 0.8rem 1.5rem;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background var(--transition-speed), transform 0.1s ease-in-out;
+}
+
+.task-list-container button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+}
+
+.task-list-container ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.task-list-container li {
+  padding: 0.8rem;
+  border-bottom: 1px solid var(--border-color);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  transition: background var(--transition-speed);
+}
+
+.task-list-container li:last-child {
+  border-bottom: none;
+}
+
+.task-list-container li.completed span {
+  text-decoration: line-through;
+  color: #888;
+}
+
+/* ... (Existing TaskList.css styles remain the same) */
+
+.task-list-ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.task-item {
+  padding: 0.8rem;
+  border-bottom: 1px solid var(--border-color);
+  cursor: grab; /* New cursor for a better drag-and-drop feel */
+  display: flex;
+  align-items: center;
+  justify-content: space-between; /* Space out the text and delete button */
+  transition: background var(--transition-speed);
+}
+
+/* Style for the item being dragged */
+.task-item.is-dragging {
+  opacity: 0.5;
+  box-shadow: var(--shadow);
+}
+
+.task-item:last-child {
+  border-bottom: none;
+}
+
+.task-item.completed span {
+  text-decoration: line-through;
+  color: #888;
+}
+
+.task-item span {
+  cursor: pointer;
+  flex-grow: 1; /* Allows the text to take up available space */
+}
+
+.delete-button {
+  background: none;
+  border: none;
+  color: #a70000; /* Red color for delete action */
+  font-size: 1.2rem;
+  cursor: pointer;
+  padding: 0 0.5rem;
+  opacity: 0.8;
+  transition: opacity var(--transition-speed);
+}
+
+.delete-button:hover {
+  opacity: 1;
+}
+

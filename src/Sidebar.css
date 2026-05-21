@@ -1,0 +1,60 @@
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  background-color: var(--secondary-bg);
+  border-right: 1px solid var(--border-color);
+  padding: 1.5rem;
+  transition: background-color var(--transition-speed);
+  flex-shrink: 0;
+}
+
+.sidebar-logo h2 {
+  font-size: 1.8rem;
+  font-weight: 600;
+  margin: 0 0 2rem 0;
+  background: linear-gradient(90deg, var(--accent-color-blue), var(--accent-color-purple));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.sidebar ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sidebar ul li a {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.8rem 1rem;
+  border-radius: 10px;
+  color: var(--text-color);
+  text-decoration: none;
+  font-weight: 500;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.sidebar ul li a:hover {
+  background-color: var(--primary-bg);
+}
+
+.sidebar ul li a.active {
+  background-color: var(--accent-color-blue);
+  color: white;
+}
+
+.sidebar ul li a svg {
+  font-size: 1.2rem;
+}
+/* Add this to the end of Sidebar.css */
+.sidebar-divider {
+  border: none;
+  height: 1px;
+  background-color: var(--border-color);
+  margin: 1rem 0;
+}

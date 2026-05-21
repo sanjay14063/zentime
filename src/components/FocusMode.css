@@ -1,0 +1,38 @@
+/* FocusMode.css */
+
+.focus-mode-container {
+    /* Styles already largely handled by Tailwind in the component */
+    /* Ensure z-index is high enough to cover other content */
+  }
+  
+  .focus-mode-card {
+    /* Styles already largely handled by Tailwind in the component */
+  }
+  
+  .timer-display {
+    font-variant-numeric: tabular-nums; /* Ensures fixed-width numbers for timer */
+  }
+  
+  /* Custom scrollbar for dark mode if needed, though Tailwind's defaults are often sufficient */
+  .focus-mode-card::-webkit-scrollbar {
+    width: 8px;
+  }
+  
+  .focus-mode-card::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb-bg, rgba(0, 0, 0, 0.2));
+    border-radius: 4px;
+  }
+  
+  .focus-mode-card::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover-bg, rgba(0, 0, 0, 0.3));
+  }
+  
+  .dark .focus-mode-card::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb-bg-dark, rgba(255, 255, 255, 0.2));
+  }
+  
+  .dark .focus-mode-card::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover-bg-dark, rgba(255, 255, 255, 0.3));
+  }
+  
+  
