@@ -2,47 +2,49 @@ import { motion } from 'framer-motion';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { db, auth } from '../firebase/config';
-import { collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, doc, orderBy, getDocs } from 'firebase/firestore';
+import {
+  collection,
+  query,
+  where,
+  onSnapshot,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  doc,
+  orderBy,
+  getDocs,
+} from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import TaskManager from '../components/TaskManager';
 import FocusMode from '../components/FocusMode';
 import TaskStartModal from '../components/TaskStartModal';
 import { usePriorityEngine } from '../hooks/usePriorityEngine';
-import { updateTaskInferences } from '../services/priorityEngine';
+import { getPriorityLabel, updateTaskInferences } from '../services/priorityEngine';
 import { getCurrentEnergy } from '../services/energyAwareness';
 import { normalizeTaskFromDb, serializeTaskForDb, TASK_STATUS } from '../services/normalization';
 import { useAppState } from '../state/appState';
+import { useToast } from '../contexts/ToastContext';
 import { completeTask, skipTask, startTask } from '../services/executionEngine';
 import {
   buildTaskBehaviorUpdate,
-  calculateMomentumScore,
-  loadPreviousMomentumScore,
-  saveMomentumScore,
-  getMinimumViableDayTasks,
   saveActionCue,
 } from '../services/taskBehaviorEngine';
-import { HiLightningBolt, HiInformationCircle } from 'react-icons/hi';
+import { HiLightningBolt } from 'react-icons/hi';
+import './TaskView.css';
 
 const TaskView = () => {
   const [tasks, setTasks] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
-  const [energyWindows, setEnergyWindows] = useState([]);
   const [energyCheckIns, setEnergyCheckIns] = useState([]);
   const [focusedTask, setFocusedTask] = useState(null);
   const [pendingTask, setPendingTask] = useState(null);
   const [showPriorityExplanations, setShowPriorityExplanations] = useState(false);
-  const [momentumSummary, setMomentumSummary] = useState({
-    momentum_score: 0,
-    trend: 'stable',
-  });
 
-  // Get current energy level
   const currentEnergy = useMemo(() => getCurrentEnergy(energyCheckIns), [energyCheckIns]);
   const { dispatch } = useAppState();
+  const { show: showToast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('active');
   const [tagFilter, setTagFilter] = useState('');
   const [projectFilter, setProjectFilter] = useState('');
   const [taskFormSignal, setTaskFormSignal] = useState(0);
@@ -53,19 +55,23 @@ const TaskView = () => {
   const dispatchRef = useRef(dispatch);
   dispatchRef.current = dispatch;
 
-  const filteredTasks = useMemo(() => {
+  const filteredByScope = useMemo(() => {
     return tasks.filter((t) => {
-      if (statusFilter === 'active' && t.completed) return false;
-      if (statusFilter === 'completed' && !t.completed) return false;
       if (projectFilter && t.projectId !== projectFilter) return false;
       if (tagFilter && !(t.tags || []).includes(tagFilter)) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        if (!String(t.title || '').toLowerCase().includes(q)) return false;
-      }
       return true;
     });
-  }, [tasks, statusFilter, tagFilter, projectFilter, searchQuery]);
+  }, [tasks, tagFilter, projectFilter]);
+
+  const activeTasks = useMemo(
+    () => filteredByScope.filter((t) => !t.completed && t.status !== TASK_STATUS.COMPLETED),
+    [filteredByScope]
+  );
+
+  const completedTasks = useMemo(
+    () => filteredByScope.filter((t) => t.completed || t.status === TASK_STATUS.COMPLETED),
+    [filteredByScope]
+  );
 
   const allTags = useMemo(() => {
     const tagSet = new Set();
@@ -73,11 +79,24 @@ const TaskView = () => {
     return [...tagSet].sort();
   }, [tasks]);
 
-  // Priority engine uses full task set; filters apply only to display
   const { nextTask, nextTaskId, allPriorities, projects, recentSessions } = usePriorityEngine({
     tasks,
     currentEnergy,
   });
+
+  const nextFocusTask = useMemo(() => {
+    const currentId = focusedTask?.id || null;
+    const fromRecommendation = nextTask?.task && nextTask.task.id !== currentId && !nextTask.blocked
+      ? nextTask.task
+      : null;
+    if (fromRecommendation) return fromRecommendation;
+
+    const candidate = allPriorities
+      .filter((item) => !item.blocked && item.taskId !== currentId)
+      .map((item) => tasks.find((task) => task.id === item.taskId))
+      .find((task) => task && !task.completed && task.status !== TASK_STATUS.COMPLETED);
+    return candidate || null;
+  }, [allPriorities, focusedTask?.id, nextTask, tasks]);
 
   useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
@@ -125,17 +144,17 @@ const TaskView = () => {
       const q = query(tasksCollectionRef, where('userId', '==', currentUser.uid));
 
       const unsubscribeSnapshot = onSnapshot(q, (snapshot) => {
-        const fetchedTasks = snapshot.docs.map(doc => ({
-          ...normalizeTaskFromDb({ id: doc.id, ...doc.data() }),
-        })).sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+        const fetchedTasks = snapshot.docs
+          .map((docSnap) => normalizeTaskFromDb({ id: docSnap.id, ...docSnap.data() }))
+          .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
         setTasks(fetchedTasks);
       });
       return () => unsubscribeSnapshot();
-    } else {
-      setTasks([]);
     }
+    setTasks([]);
+    return undefined;
   }, [currentUser]);
-  
+
   const tasksInferenceSig = useMemo(
     () =>
       tasks
@@ -196,19 +215,6 @@ const TaskView = () => {
     return () => clearTimeout(timeoutId);
   }, [tasksInferenceSig, currentEnergy, projects, recentSessions, currentUser, tasks]);
 
-  useEffect(() => {
-    if (!currentUser) return;
-
-    const previousScore = loadPreviousMomentumScore(currentUser.uid);
-    const summary = calculateMomentumScore({
-      tasks,
-      sessions: recentSessions || [],
-      previousScore,
-    });
-    setMomentumSummary(summary);
-    saveMomentumScore(currentUser.uid, summary.momentum_score);
-  }, [tasks, recentSessions, currentUser]);
-
   const nextTaskTitle = nextTask?.task?.title ?? '';
   const nextTaskBlocked = Boolean(nextTask?.blocked);
   const nextTaskCompleted = Boolean(nextTask?.task?.completed);
@@ -226,40 +232,12 @@ const TaskView = () => {
   }, [nextTaskId, nextTaskTitle, nextTaskBlocked, nextTaskCompleted]);
 
   useEffect(() => {
-    if (currentUser) {
-      const energyWindowsCollectionRef = collection(db, 'energy_patterns');
-      const q = query(
-        energyWindowsCollectionRef,
-        where('userId', '==', currentUser.uid)
-      );
-      const unsubscribe = onSnapshot(q, (snapshot) => {
-        const fetchedWindows = snapshot.docs
-          .map(doc => ({
-            id: doc.id,
-            ...doc.data()
-          }))
-          .sort((a, b) => {
-            if (a.dayOfWeek !== b.dayOfWeek) {
-              return (a.dayOfWeek || 0) - (b.dayOfWeek || 0);
-            }
-            return (a.startTime || '').localeCompare(b.startTime || '');
-          });
-        setEnergyWindows(fetchedWindows);
-      });
-      return () => unsubscribe();
-    } else {
-      setEnergyWindows([]);
-    }
-  }, [currentUser]);
-
-  useEffect(() => {
     if (!currentUser) {
       setEnergyCheckIns([]);
       return;
     }
 
     const checkInsRef = collection(db, 'energy_checkins');
-
     let unsubscribeMain = null;
     let unsubscribeFallback = null;
 
@@ -273,33 +251,18 @@ const TaskView = () => {
       unsubscribeMain = onSnapshot(
         q,
         (snapshot) => {
-          const fetched = snapshot.docs.map(doc => ({
-            id: doc.id,
-            ...doc.data()
-          }));
-          setEnergyCheckIns(fetched);
+          setEnergyCheckIns(snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data() })));
         },
         (error) => {
           if (error.code === 'failed-precondition') {
-            console.warn('Missing index for energy_checkins.timestamp. Falling back without orderBy.');
-
-            // Clean up main listener before switching
             if (unsubscribeMain) unsubscribeMain();
-
-            const fallbackQuery = query(
-              checkInsRef,
-              where('userId', '==', currentUser.uid)
-            );
-
+            const fallbackQuery = query(checkInsRef, where('userId', '==', currentUser.uid));
             unsubscribeFallback = onSnapshot(fallbackQuery, (snapshot) => {
-              const fetched = snapshot.docs
-                .map(doc => ({
-                  id: doc.id,
-                  ...doc.data()
-                }))
-                .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-
-              setEnergyCheckIns(fetched);
+              setEnergyCheckIns(
+                snapshot.docs
+                  .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }))
+                  .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+              );
             });
           } else {
             console.error('Energy check-ins listener error:', error);
@@ -309,29 +272,21 @@ const TaskView = () => {
     };
 
     startMainListener();
-
     return () => {
       if (unsubscribeMain) unsubscribeMain();
       if (unsubscribeFallback) unsubscribeFallback();
     };
   }, [currentUser]);
 
-  // Sort tasks by priority using Priority Engine (filtered list)
   const { focusTasks, secondaryTasks, otherTasks } = useMemo(() => {
     if (!allPriorities || allPriorities.length === 0) {
-      return { focusTasks: [], secondaryTasks: [], otherTasks: [] };
+      return { focusTasks: activeTasks, secondaryTasks: [], otherTasks: [] };
     }
 
-    const incompleteTasks = filteredTasks.filter((task) => task.status !== TASK_STATUS.COMPLETED);
-    
-    // Create a map of taskId -> priority info
     const priorityMap = new Map();
-    allPriorities.forEach(p => {
-      priorityMap.set(p.taskId, p);
-    });
+    allPriorities.forEach((p) => priorityMap.set(p.taskId, p));
 
-    // Sort tasks by priority score
-    const sortedTasks = [...incompleteTasks].sort((a, b) => {
+    const sortedTasks = [...activeTasks].sort((a, b) => {
       const blockedA = priorityMap.get(a.id)?.blocked ? 1 : 0;
       const blockedB = priorityMap.get(b.id)?.blocked ? 1 : 0;
       if (blockedA !== blockedB) return blockedA - blockedB;
@@ -347,27 +302,12 @@ const TaskView = () => {
       return String(a.id).localeCompare(String(b.id));
     });
 
-    // Top 3 = Focus Tasks, Next 2 = Secondary, Rest = Other
     return {
       focusTasks: sortedTasks.slice(0, 3),
       secondaryTasks: sortedTasks.slice(3, 5),
       otherTasks: sortedTasks.slice(5),
     };
-  }, [filteredTasks, allPriorities]);
-
-  // Check if day is overloaded
-  const isDayOverloaded = useMemo(() => {
-    const highEffortFocusTasks = focusTasks.filter(
-      task => task.difficulty === 'high'
-    ).length;
-    const totalHighMediumEffortTasks = [...focusTasks, ...secondaryTasks].filter(
-      task => {
-        return task.difficulty === 'high' || task.difficulty === 'medium';
-      }
-    ).length;
-
-    return highEffortFocusTasks > 2 || totalHighMediumEffortTasks > 4;
-  }, [focusTasks, secondaryTasks]);
+  }, [activeTasks, allPriorities]);
 
   const createProject = async (name) => {
     if (!currentUser) return null;
@@ -410,14 +350,11 @@ const TaskView = () => {
     if (!currentUser) return null;
     try {
       const docRef = await addDoc(collection(db, 'tasks'), {
-        ...serializeTaskForDb({
-          ...taskData,
-          status: TASK_STATUS.PENDING,
-        }, currentUser.uid),
+        ...serializeTaskForDb({ ...taskData, status: TASK_STATUS.PENDING }, currentUser.uid),
       });
       return docRef.id;
     } catch (error) {
-      console.error("Error adding task: ", error);
+      console.error('Error adding task: ', error);
       return null;
     }
   };
@@ -429,7 +366,7 @@ const TaskView = () => {
       const existing = tasks.find((task) => task.id === taskId) || {};
       await updateDoc(taskRef, serializeTaskForDb({ ...existing, ...updates, id: taskId }, currentUser.uid));
     } catch (error) {
-      console.error("Error updating task: ", error);
+      console.error('Error updating task: ', error);
     }
   };
 
@@ -438,25 +375,46 @@ const TaskView = () => {
     try {
       await deleteDoc(doc(db, 'tasks', taskId));
     } catch (error) {
-      console.error("Error deleting task: ", error);
+      console.error('Error deleting task: ', error);
     }
   };
 
-  const toggleTaskComplete = async (taskId) => {
+  const setTaskCompletion = async (taskId, completed) => {
+    if (!currentUser) return;
+    const taskRef = doc(db, 'tasks', taskId);
+    await updateDoc(taskRef, {
+      completed,
+      status: completed ? TASK_STATUS.COMPLETED : TASK_STATUS.PENDING,
+      completedAt: completed ? new Date().toISOString() : null,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const toggleTaskComplete = async (taskId, options = {}) => {
     if (!currentUser) return;
     try {
-      const taskRef = doc(db, 'tasks', taskId);
-      const taskToToggle = tasks.find(task => task.id === taskId);
-      if (taskToToggle) {
-        await updateDoc(taskRef, {
-          completed: !taskToToggle.completed,
-          status: !taskToToggle.completed ? TASK_STATUS.COMPLETED : TASK_STATUS.PENDING,
-          completedAt: !taskToToggle.completed ? new Date().toISOString() : null,
-          updatedAt: new Date().toISOString()
+      const taskToToggle = tasks.find((task) => task.id === taskId);
+      if (!taskToToggle) return;
+
+      const willComplete = !taskToToggle.completed;
+      await setTaskCompletion(taskId, willComplete);
+
+      if (options.silent) return;
+
+      if (willComplete) {
+        showToast('Task completed', {
+          sound: true,
+          duration: 5000,
+          action: {
+            label: 'Undo',
+            onClick: () => setTaskCompletion(taskId, false),
+          },
         });
+      } else {
+        showToast('Task restored', { sound: false, duration: 2200 });
       }
     } catch (error) {
-      console.error("Error toggling task complete: ", error);
+      console.error('Error toggling task complete: ', error);
     }
   };
 
@@ -467,14 +425,12 @@ const TaskView = () => {
   const handleBeginFocus = async (taskId) => {
     const task = tasks.find((item) => item.id === taskId);
     if (!task) return;
-    saveActionCue({
-      type: 'current',
-      label: task.title,
-    });
+    saveActionCue({ type: 'current', label: task.title });
     dispatch({ type: 'SET_ACTION_CUE', payload: { type: 'current', label: task.title } });
     dispatch({ type: 'SET_EXECUTION_STATE', payload: startTask(task.id) });
     setPendingTask(null);
     setFocusedTask(task);
+    showToast(`Focus started: ${task.title}`, { soundEvent: 'timer_start', duration: 1800 });
 
     try {
       await updateDoc(doc(db, 'tasks', task.id), buildTaskBehaviorUpdate(task, 'start'));
@@ -507,19 +463,6 @@ const TaskView = () => {
     }
   };
 
-  const mvdTasks = useMemo(() => getMinimumViableDayTasks(tasks), [tasks]);
-
-  const getTaskStats = () => {
-    const totalTasks = filteredTasks.length;
-    const completedTasks = filteredTasks.filter((task) => task.completed).length;
-    const focusTasksCount = focusTasks.length;
-    const secondaryTasksCount = secondaryTasks.length;
-
-    return { totalTasks, completedTasks, focusTasksCount, secondaryTasksCount };
-  };
-
-  const stats = getTaskStats();
-
   const projectList = useMemo(() => {
     if (!(projects instanceof Map)) return [];
     return [...projects.values()].sort((a, b) =>
@@ -527,362 +470,133 @@ const TaskView = () => {
     );
   }, [projects]);
 
-  const filterToolbar = (
-    <div
-      style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        gap: 'var(--spacing-2)',
-        marginBottom: 'var(--spacing-3)',
-        alignItems: 'center',
-      }}
-    >
-      <input
-        type="search"
-        value={searchQuery}
-        onChange={(e) => setSearchQuery(e.target.value)}
-        placeholder="Search titles…"
-        aria-label="Search tasks"
-        style={{
-          flex: '1 1 160px',
-          minWidth: '140px',
-          padding: 'var(--spacing-2) var(--spacing-3)',
-          borderRadius: 'var(--radius-md)',
-          border: '1px solid var(--input-border)',
-          backgroundColor: 'var(--input-bg)',
-          color: 'var(--text-color)',
-          fontSize: '14px',
-        }}
-      />
-      <select
-        value={statusFilter}
-        onChange={(e) => setStatusFilter(e.target.value)}
-        aria-label="Filter by status"
-        style={{
-          padding: 'var(--spacing-2) var(--spacing-3)',
-          borderRadius: 'var(--radius-md)',
-          border: '1px solid var(--input-border)',
-          backgroundColor: 'var(--input-bg)',
-          color: 'var(--text-color)',
-          fontSize: '13px',
-        }}
-      >
-        <option value="active">Active</option>
-        <option value="completed">Completed</option>
-        <option value="all">All statuses</option>
-      </select>
-      <select
-        value={tagFilter}
-        onChange={(e) => setTagFilter(e.target.value)}
-        aria-label="Filter by tag"
-        style={{
-          padding: 'var(--spacing-2) var(--spacing-3)',
-          borderRadius: 'var(--radius-md)',
-          border: '1px solid var(--input-border)',
-          backgroundColor: 'var(--input-bg)',
-          color: 'var(--text-color)',
-          fontSize: '13px',
-        }}
-      >
-        <option value="">All tags</option>
-        {allTags.map((t) => (
-          <option key={t} value={t}>
-            {t}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-
   return (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      transition={{ duration: 0.3 }}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        minHeight: 0,
-        overflow: 'hidden',
-        backgroundColor: 'var(--bg-color)',
-      }}
+      transition={{ duration: 0.25 }}
+      className="task-workspace page-shell"
     >
-      <div
-        style={{
-          display: 'flex',
-          flex: 1,
-          minHeight: 0,
-          gap: 'var(--spacing-4)',
-        }}
-      >
-        <aside className="zen-project-nav">
-          <div
-            style={{
-              fontSize: '11px',
-              fontWeight: 600,
-              textTransform: 'uppercase',
-              letterSpacing: '0.08em',
-              color: 'var(--text-color-light)',
-              padding: '0 var(--spacing-2)',
-              marginBottom: 'var(--spacing-1)',
-            }}
+      <aside className="zen-project-nav">
+        <div className="metadata-label" style={{ padding: '0 var(--spacing-2)', marginBottom: 'var(--spacing-1)' }}>
+          Projects
+        </div>
+        <button
+          type="button"
+          className={`zen-project-nav__item${!projectFilter ? ' zen-project-nav__item--active' : ''}`}
+          onClick={() => setProjectFilter('')}
+        >
+          All tasks
+        </button>
+        {projectList.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            className={`zen-project-nav__item${projectFilter === p.id ? ' zen-project-nav__item--active' : ''}`}
+            onClick={() => setProjectFilter(p.id)}
+            title={p.executionMode === 'sequential' ? 'Sequential project' : undefined}
           >
-            Projects
+            {p.name || 'Untitled'}
+          </button>
+        ))}
+        {projectFilter && (
+          <div style={{ marginTop: 'var(--spacing-2)', paddingTop: 'var(--spacing-2)', borderTop: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <button
+              type="button"
+              className="zen-project-nav__item"
+              onClick={async () => {
+                const p = projectList.find((x) => x.id === projectFilter);
+                const name = window.prompt('Rename project', p?.name || '');
+                if (name?.trim()) await renameProject(projectFilter, name);
+              }}
+            >
+              Rename
+            </button>
+            <button
+              type="button"
+              className="zen-project-nav__item"
+              style={{ color: 'var(--danger-color)' }}
+              onClick={() => deleteProject(projectFilter)}
+            >
+              Delete
+            </button>
           </div>
+        )}
+      </aside>
+
+      <div className="task-workspace__main">
+        <header className="task-workspace__header">
+          <h1 className="task-workspace__title">Tasks</h1>
           <button
             type="button"
-            className={`zen-project-nav__item${!projectFilter ? ' zen-project-nav__item--active' : ''}`}
-            onClick={() => setProjectFilter('')}
+            onClick={() => setShowPriorityExplanations(!showPriorityExplanations)}
+            className="btn btn-ghost btn-sm"
           >
-            All tasks
+            {showPriorityExplanations ? 'Hide priority' : 'Show priority'}
           </button>
-          {projectList.map((p) => (
+        </header>
+
+        {nextTask && !nextTask.task.completed && !nextTask.blocked && (
+          <motion.div
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="task-workspace__recommendation"
+          >
+            <HiLightningBolt className="icon icon-lg" style={{ color: 'var(--primary-color)', flexShrink: 0 }} />
+            <div className="task-workspace__recommendation-body">
+              <div className="task-workspace__recommendation-title">
+                Start with: {nextTask.task.title}
+              </div>
+              <div className="task-workspace__recommendation-meta">
+                {nextTask.explanation} · {getPriorityLabel(nextTask.priorityScore)}
+              </div>
+            </div>
             <button
-              key={p.id}
               type="button"
-              className={`zen-project-nav__item${projectFilter === p.id ? ' zen-project-nav__item--active' : ''}`}
-              onClick={() => setProjectFilter(p.id)}
-              title={p.executionMode === 'sequential' ? 'Sequential project' : undefined}
+              onClick={() => handleRequestStart(nextTask.task)}
+              className="btn btn-primary btn-sm"
             >
-              {p.name || 'Untitled'}
-              {p.executionMode === 'sequential' ? ' · seq' : ''}
+              Begin focus
             </button>
-          ))}
-          {projectFilter && (
-            <div style={{ marginTop: 'var(--spacing-3)', paddingTop: 'var(--spacing-2)', borderTop: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <button
-                type="button"
-                className="zen-btn zen-btn--ghost zen-btn--sm"
-                onClick={async () => {
-                  const p = projectList.find((x) => x.id === projectFilter);
-                  const name = window.prompt('Rename project', p?.name || '');
-                  if (name?.trim()) await renameProject(projectFilter, name);
-                }}
-              >
-                Rename
-              </button>
-              <button
-                type="button"
-                className="zen-btn zen-btn--ghost zen-btn--sm"
-                onClick={async () => {
-                  const p = projectList.find((x) => x.id === projectFilter);
-                  const next =
-                    p?.executionMode === 'sequential' ? 'independent' : 'sequential';
-                  await updateDoc(doc(db, 'projects', projectFilter), {
-                    executionMode: next,
-                    updatedAt: new Date().toISOString(),
-                  });
-                }}
-              >
-                Toggle sequential
-              </button>
-              <button
-                type="button"
-                className="zen-btn zen-btn--ghost zen-btn--sm"
-                onClick={() => deleteProject(projectFilter)}
-              >
-                Delete project
-              </button>
-            </div>
-          )}
-        </aside>
+          </motion.div>
+        )}
 
-        <div
-          style={{
-            flex: 1,
-            minWidth: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            minHeight: 0,
-          }}
-        >
-          <div style={{ flexShrink: 0, marginBottom: 'var(--spacing-3)' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 'var(--spacing-3)',
-                marginBottom: 'var(--spacing-2)',
-              }}
+        {allTags.length > 0 && (
+          <div className="task-workspace__filters">
+            <select
+              value={tagFilter}
+              onChange={(e) => setTagFilter(e.target.value)}
+              aria-label="Filter by tag"
+              className="task-workspace__filter-select"
             >
-              <h1
-                style={{
-                  fontSize: '24px',
-                  fontWeight: 700,
-                  color: 'var(--text-color-dark)',
-                  margin: 0,
-                  letterSpacing: '-0.03em',
-                }}
-              >
-                Tasks
-              </h1>
-              <button
-                type="button"
-                onClick={() => setShowPriorityExplanations(!showPriorityExplanations)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 'var(--spacing-2)',
-                  padding: 'var(--spacing-1) var(--spacing-3)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: showPriorityExplanations ? 'var(--hover-bg)' : 'var(--secondary-bg)',
-                  color: 'var(--text-color)',
-                  fontSize: '13px',
-                  fontWeight: 500,
-                  cursor: 'pointer',
-                }}
-              >
-                <HiInformationCircle style={{ fontSize: '16px' }} />
-                {showPriorityExplanations ? 'Hide' : 'Show'} priority
-              </button>
-            </div>
-
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                gap: 'var(--spacing-3) var(--spacing-5)',
-                padding: 'var(--spacing-2) var(--spacing-3)',
-                borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--secondary-bg)',
-                marginBottom: 'var(--spacing-3)',
-                fontSize: '13px',
-                color: 'var(--text-color)',
-              }}
-            >
-              <span>
-                <strong style={{ color: 'var(--text-color-dark)' }}>{stats.totalTasks}</strong> shown
-              </span>
-              <span style={{ color: 'var(--border-color)' }}>|</span>
-              <span>
-                <strong style={{ color: 'var(--text-color-dark)' }}>{stats.completedTasks}</strong>{' '}
-                done
-              </span>
-              <span style={{ color: 'var(--border-color)' }}>|</span>
-              <span>
-                Focus <strong style={{ color: 'var(--text-color-dark)' }}>{stats.focusTasksCount}</strong>
-              </span>
-              <span style={{ color: 'var(--border-color)' }}>|</span>
-              <span>
-                Secondary{' '}
-                <strong style={{ color: 'var(--text-color-dark)' }}>{stats.secondaryTasksCount}</strong>
-              </span>
-              <span style={{ marginLeft: 'auto', color: 'var(--text-color-light)' }}>
-                Momentum{' '}
-                <strong style={{ color: 'var(--text-color-dark)' }}>{momentumSummary.momentum_score}</strong>
-                {momentumSummary.trend === 'up'
-                  ? ' ↗'
-                  : momentumSummary.trend === 'down'
-                    ? ' ↘'
-                    : ' →'}
-                {mvdTasks.length > 0 ? ` · MVD: ${mvdTasks[0].title}` : ''}
-              </span>
-            </div>
-
-            {nextTask && !nextTask.task.completed && !nextTask.blocked && (
-              <motion.div
-                initial={{ opacity: 0, y: -6 }}
-                animate={{ opacity: 1, y: 0 }}
-                style={{
-                  padding: 'var(--spacing-3)',
-                  borderRadius: 'var(--radius-md)',
-                  backgroundColor: 'rgba(35, 131, 226, 0.1)',
-                  border: '1px solid rgba(35, 131, 226, 0.3)',
-                  marginBottom: 'var(--spacing-3)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 'var(--spacing-3)',
-                }}
-              >
-                <HiLightningBolt
-                  style={{
-                    fontSize: '22px',
-                    color: 'var(--primary-color)',
-                    flexShrink: 0,
-                  }}
-                />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontSize: '13px',
-                      fontWeight: 600,
-                      color: 'var(--text-color-dark)',
-                    }}
-                  >
-                    Next: {nextTask.task.title}
-                  </div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-color-light)' }}>
-                    {nextTask.explanation} · Score {nextTask.priorityScore.toFixed(1)}/100
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRequestStart(nextTask.task)}
-                  style={{
-                    padding: 'var(--spacing-2) var(--spacing-3)',
-                    borderRadius: 'var(--radius-md)',
-                    border: 'none',
-                    backgroundColor: 'var(--primary-color)',
-                    color: 'white',
-                    fontSize: '13px',
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                    flexShrink: 0,
-                  }}
-                >
-                  Start
-                </button>
-              </motion.div>
-            )}
-
-            {isDayOverloaded && (
-              <motion.div
-                initial={{ opacity: 0, y: -6 }}
-                animate={{ opacity: 1, y: 0 }}
-                style={{
-                  padding: 'var(--spacing-2) var(--spacing-3)',
-                  borderRadius: 'var(--radius-md)',
-                  backgroundColor: 'rgba(251, 191, 36, 0.1)',
-                  border: '1px solid rgba(251, 191, 36, 0.3)',
-                  color: '#fbbf24',
-                  fontSize: '13px',
-                  marginBottom: 'var(--spacing-3)',
-                }}
-              >
-                Heads up: your day looks overloaded — consider trimming focus work.
-              </motion.div>
-            )}
-
-            {filterToolbar}
+              <option value="">All tags</option>
+              {allTags.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
           </div>
+        )}
 
-          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-            <TaskManager
-              focusTasks={focusTasks}
-              secondaryTasks={secondaryTasks}
-              otherTasks={otherTasks}
-              onAddTask={addTask}
-              onUpdateTask={updateTask}
-              onDeleteTask={deleteTask}
-              onToggleComplete={toggleTaskComplete}
-              onStartFocusMode={handleRequestStart}
-              onReorderTasks={reorderTasks}
-              allPriorities={allPriorities}
-              showPriorityExplanations={showPriorityExplanations}
-              projects={projects}
-              openTaskFormSignal={taskFormSignal}
-              defaultProjectId={projectFilter}
-              onCreateProject={createProject}
-              onRenameProject={renameProject}
-              onDeleteProject={deleteProject}
-            />
-          </div>
-        </div>
+        <TaskManager
+          focusTasks={focusTasks}
+          secondaryTasks={secondaryTasks}
+          otherTasks={otherTasks}
+          completedTasks={completedTasks}
+          onAddTask={addTask}
+          onUpdateTask={updateTask}
+          onDeleteTask={deleteTask}
+          onToggleComplete={toggleTaskComplete}
+          onStartFocusMode={handleRequestStart}
+          onReorderTasks={reorderTasks}
+          allPriorities={allPriorities}
+          showPriorityExplanations={showPriorityExplanations}
+          projects={projects}
+          openTaskFormSignal={taskFormSignal}
+          defaultProjectId={projectFilter}
+          onCreateProject={createProject}
+        />
       </div>
 
       {focusedTask && (
@@ -890,9 +604,46 @@ const TaskView = () => {
           task={focusedTask}
           onExit={() => setFocusedTask(null)}
           currentEnergy={currentEnergy}
-          onComplete={(task) => {
-            if (task?.id) dispatch({ type: 'SET_EXECUTION_STATE', payload: completeTask(task.id) });
-            setFocusedTask(null);
+          nextTask={nextFocusTask}
+          onComplete={async (task, options = {}) => {
+            if (!task?.id) return;
+            const completed = task.sessionOutcome !== 'partial';
+            dispatch({
+              type: 'SET_EXECUTION_STATE',
+              payload: completed ? completeTask(task.id) : skipTask(task.id),
+            });
+
+            await updateDoc(doc(db, 'tasks', task.id), {
+              ...buildTaskBehaviorUpdate(task, completed ? 'complete' : 'delay', completed ? {} : { delayMinutes: 15 }),
+              completed,
+              status: completed ? TASK_STATUS.COMPLETED : TASK_STATUS.PENDING,
+              completedAt: completed ? new Date().toISOString() : null,
+              updatedAt: new Date().toISOString(),
+            });
+
+            if (completed) {
+              showToast('Task complete', {
+                sound: true,
+                duration: 5000,
+                action: {
+                  label: 'Undo',
+                  onClick: () => setTaskCompletion(task.id, false),
+                },
+              });
+            } else {
+              showToast('Progress saved', { sound: false, duration: 2200 });
+            }
+
+            if (options.continueNext && nextFocusTask) {
+              saveActionCue({ type: 'current', label: nextFocusTask.title });
+              dispatch({ type: 'SET_ACTION_CUE', payload: { type: 'current', label: nextFocusTask.title } });
+              dispatch({ type: 'SET_EXECUTION_STATE', payload: startTask(nextFocusTask.id) });
+              setFocusedTask(nextFocusTask);
+              await updateDoc(doc(db, 'tasks', nextFocusTask.id), buildTaskBehaviorUpdate(nextFocusTask, 'start'));
+              showToast(`Next up: ${nextFocusTask.title}`, { soundEvent: 'timer_start', duration: 1800 });
+            } else {
+              setFocusedTask(null);
+            }
           }}
         />
       )}

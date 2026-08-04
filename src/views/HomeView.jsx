@@ -129,33 +129,10 @@ const HomeView = () => {
       animate={{ opacity: 1 }}
       transition={{ duration: 0.3 }}
       className="home-view"
-      style={{
-        padding: 'var(--spacing-6)',
-        backgroundColor: 'var(--bg-color)',
-        minHeight: '100%',
-      }}
     >
-      {/* Welcome Header */}
-      <div className="welcome-header" style={{
-        marginBottom: 'var(--spacing-8)',
-      }}>
-        <h2 style={{
-          fontSize: '32px',
-          fontWeight: 700,
-          color: 'var(--text-color-dark)',
-          margin: '0 0 var(--spacing-2) 0',
-          letterSpacing: '-0.03em',
-          fontFamily: 'var(--font-display)',
-        }}>
-          {getGreeting()}, {currentUser?.displayName || 'there'}
-        </h2>
-        <p style={{
-          fontSize: '16px',
-          color: 'var(--text-color-light)',
-          margin: 0,
-        }}>
-          Here's your Zen overview for today. Let's make it a great one.
-        </p>
+      <div className="welcome-header">
+        <h2>{getGreeting()}, {currentUser?.displayName || 'there'}</h2>
+        <p>Here's your Zen overview for today.</p>
       </div>
 
       <ZenForecast
@@ -168,57 +145,25 @@ const HomeView = () => {
       <div className="dashboard-grid">
         {/* Quick Start Widget */}
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
           className="dashboard-widget pomodoro-widget"
-          style={{
-            backgroundColor: 'var(--secondary-bg)',
-            borderRadius: 'var(--radius-xl)',
-            padding: 'var(--spacing-6)',
-            border: '1px solid var(--border-color)',
-            boxShadow: 'var(--shadow-sm)',
-            transition: 'all var(--transition-base)',
-            cursor: 'pointer',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.boxShadow = 'var(--shadow-md)';
-            e.currentTarget.style.transform = 'translateY(-2px)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.boxShadow = 'var(--shadow-sm)';
-            e.currentTarget.style.transform = 'translateY(0)';
-          }}
           onClick={(e) => {
             if (e.target.closest('.pomodoro-container, button, .control-btn')) return;
             quickStartFocus();
             navigate('/pomodoro');
           }}
         >
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 'var(--spacing-4)',
-            paddingBottom: 'var(--spacing-4)',
-            borderBottom: '1px solid var(--border-color)',
-          }}>
-            <h3 style={{
-              fontSize: '20px',
-              fontWeight: 600,
-              color: 'var(--text-color-dark)',
-              margin: 0,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--spacing-2)',
-            }}>
+          <div className="dashboard-widget__header">
+            <h3>
               <HiLightningBolt style={{ color: 'var(--primary-color)' }} />
               Quick Start
             </h3>
-            <HiArrowRight style={{ color: 'var(--text-color-light)', fontSize: '20px' }} />
+            <HiArrowRight style={{ color: 'var(--text-muted)', fontSize: '18px' }} />
           </div>
           <div onClick={(e) => e.stopPropagation()}>
-            <Pomodoro />
+            <Pomodoro compact />
           </div>
           {isRunning && (
             <p style={{ marginTop: 'var(--spacing-2)', fontSize: '12px', color: 'var(--success-color)', fontWeight: 600 }}>

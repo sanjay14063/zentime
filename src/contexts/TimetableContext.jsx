@@ -5,13 +5,14 @@
  * Clean, serializable state compatible with calendar APIs
  */
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { db, auth } from '../firebase/config';
 import { collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
-import { endOfWeek, startOfWeek } from 'date-fns';
-import { generateRecurringOccurrences, calculateBlockLayout } from '../services/timetableModels';
-import { normalizeTimetableBlock } from '../services/normalization';
+import { startOfWeek } from 'date-fns';
+import { generateWeeklySchedule, getWeekBlocksFromPlan, extractStableAllocations } from '../services/weeklyPlanner';
+import { calculateBlockLayout } from '../services/timetableModels';
+import { normalizeAnchor, normalizeTaskFromDb } from '../services/normalization';
 
 const TimetableContext = createContext(null);
 
@@ -26,12 +27,17 @@ export const useTimetable = () => {
 export const TimetableProvider = ({ children }) => {
   const [currentUser, setCurrentUser] = useState(null);
   const [blocks, setBlocks] = useState([]); // All blocks from Firestore
+  const [recurringAnchors, setRecurringAnchors] = useState([]);
+  const [oneOffEvents, setOneOffEvents] = useState([]);
   const [googleCalendarEvents, setGoogleCalendarEvents] = useState([]);
   const [calendarConnection, setCalendarConnection] = useState(null);
+  const [tasks, setTasks] = useState([]);
+  const [projects, setProjects] = useState(new Map());
   const [weekStart, setWeekStart] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
   const [loading, setLoading] = useState(true);
   const [selectedBlock, setSelectedBlock] = useState(null);
   const [editingBlock, setEditingBlock] = useState(null);
+  const previousWeeklyPlanRef = useRef(null);
 
   // Fetch blocks from Firestore
   useEffect(() => {
@@ -45,6 +51,10 @@ export const TimetableProvider = ({ children }) => {
   useEffect(() => {
     if (!currentUser) {
       setBlocks([]);
+      setRecurringAnchors([]);
+      setOneOffEvents([]);
+      setTasks([]);
+      setProjects(new Map());
       setLoading(false);
       return;
     }
@@ -53,7 +63,7 @@ export const TimetableProvider = ({ children }) => {
     const blocksRef = collection(db, 'timetable_blocks');
     const q = query(blocksRef, where('userId', '==', currentUser.uid));
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
+    const unsubscribeBlocks = onSnapshot(q, (snapshot) => {
       const fetchedBlocks = snapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data(),
@@ -62,7 +72,45 @@ export const TimetableProvider = ({ children }) => {
       setLoading(false);
     });
 
-    return () => unsubscribe();
+    const unsubscribeAnchors = onSnapshot(
+      query(collection(db, 'recurring_anchors'), where('userId', '==', currentUser.uid)),
+      (snapshot) => {
+        setRecurringAnchors(snapshot.docs.map((anchorDoc) => normalizeAnchor({ id: anchorDoc.id, ...anchorDoc.data() })));
+      }
+    );
+
+    const unsubscribeEvents = onSnapshot(
+      query(collection(db, 'one_off_events'), where('userId', '==', currentUser.uid)),
+      (snapshot) => {
+        setOneOffEvents(snapshot.docs.map((eventDoc) => ({ id: eventDoc.id, ...eventDoc.data() })));
+      }
+    );
+
+    const unsubscribeTasks = onSnapshot(
+      query(collection(db, 'tasks'), where('userId', '==', currentUser.uid)),
+      (snapshot) => {
+        setTasks(snapshot.docs.map((taskDoc) => normalizeTaskFromDb({ id: taskDoc.id, ...taskDoc.data() })));
+      }
+    );
+
+    const unsubscribeProjects = onSnapshot(
+      query(collection(db, 'projects'), where('userId', '==', currentUser.uid)),
+      (snapshot) => {
+        const projectsMap = new Map();
+        snapshot.docs.forEach((projectDoc) => {
+          projectsMap.set(projectDoc.id, { id: projectDoc.id, ...projectDoc.data() });
+        });
+        setProjects(projectsMap);
+      }
+    );
+
+    return () => {
+      unsubscribeBlocks();
+      unsubscribeAnchors();
+      unsubscribeEvents();
+      unsubscribeTasks();
+      unsubscribeProjects();
+    };
   }, [currentUser]);
 
   useEffect(() => {
@@ -95,66 +143,30 @@ export const TimetableProvider = ({ children }) => {
     };
   }, [currentUser]);
 
-  // Get blocks for current week (with recurring occurrences generated)
+  // Unified weekly schedule — single engine for Timetable + Today's Plan
   const getWeekBlocks = useCallback(() => {
-    const weekBlocks = [];
-    const weekEnd = endOfWeek(weekStart, { weekStartsOn: 1 });
-    
-    // Process all blocks (both recurring and non-recurring)
-    blocks.forEach(block => {
-      const occurrences = generateRecurringOccurrences(block, weekStart);
-      weekBlocks.push(...occurrences.map((occurrence) => normalizeTimetableBlock({
-        ...occurrence,
-        name: occurrence.title,
-        taskId: occurrence.linkedTaskId || null,
-        startMinutes: occurrence.startMinutes ?? occurrence.startTime,
-        endMinutes: occurrence.endMinutes ?? occurrence.endTime,
-        type: 'scheduled',
-      })));
+    const stableAllocations = extractStableAllocations(previousWeeklyPlanRef.current);
+    const weeklyPlan = generateWeeklySchedule({
+      tasks,
+      projects,
+      weekStart,
+      userBlocks: blocks,
+      recurringAnchors,
+      oneOffEvents,
+      googleCalendarEvents,
+      planFromDate: new Date(),
+      stableAllocations,
     });
+    previousWeeklyPlanRef.current = weeklyPlan;
 
-    googleCalendarEvents.forEach((event) => {
-      if (!event.start || !event.end) return;
+    const blocksByDay = getWeekBlocksFromPlan(weeklyPlan);
 
-      const eventStart = new Date(event.start);
-      if (eventStart < weekStart || eventStart > weekEnd) {
-        return;
-      }
-
-      weekBlocks.push({
-        ...normalizeTimetableBlock({
-          ...event,
-          name: event.title,
-          taskId: null,
-          startMinutes: event.startMinutes ?? event.startTime,
-          endMinutes: event.endMinutes ?? event.endTime,
-          priority: 3,
-          difficulty: 'medium',
-          type: 'unscheduled',
-        }),
-        isImported: true,
-        sourceType: 'google_calendar',
-        readOnly: true,
-      });
-    });
-
-    // Group by day and calculate layout for overlapping blocks
-    const blocksByDay = {};
-    weekBlocks.forEach(block => {
-      const day = block.day; // 0=Sunday, 1=Monday, ..., 6=Saturday
-      if (!blocksByDay[day]) {
-        blocksByDay[day] = [];
-      }
-      blocksByDay[day].push(block);
-    });
-
-    // Calculate layout for each day (handles overlapping blocks)
-    Object.keys(blocksByDay).forEach(day => {
+    Object.keys(blocksByDay).forEach((day) => {
       blocksByDay[day] = calculateBlockLayout(blocksByDay[day]);
     });
 
     return blocksByDay;
-  }, [blocks, googleCalendarEvents, weekStart]);
+  }, [blocks, recurringAnchors, oneOffEvents, googleCalendarEvents, tasks, projects, weekStart]);
 
   // Create a new block
   const createBlock = async (blockData) => {
@@ -236,6 +248,10 @@ export const TimetableProvider = ({ children }) => {
   const value = {
     // State
     blocks,
+    recurringAnchors,
+    oneOffEvents,
+    tasks,
+    projects,
     currentUser,
     googleCalendarEvents,
     calendarConnection,

@@ -47,7 +47,7 @@ export const TimetableBlockSchema = {
   category: 'other',
   recurrenceRule: null,
   description: '',
-  color: '#2383e2',
+  color: '#7c3aed',
   userId: '',
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
@@ -206,44 +206,72 @@ export const createTimetableBlock = (userInput, userId) => {
 export const calculateBlockLayout = (blocks) => {
   if (blocks.length === 0) return [];
 
-  // Sort blocks by start time
   const getStart = (block) => Number(block.startMinutes ?? block.startTime ?? 0);
   const getEnd = (block) => Number(block.endMinutes ?? block.endTime ?? 0);
-  const sortedBlocks = [...blocks].sort((a, b) => getStart(a) - getStart(b));
+  const getKey = (block) => block.id || `${block.name}-${getStart(block)}-${getEnd(block)}`;
 
-  // Group overlapping blocks
-  const columns = [];
-  const blockColumns = new Map();
+  const overlaps = (a, b) => getStart(a) < getEnd(b) && getEnd(a) > getStart(b);
 
-  sortedBlocks.forEach(block => {
-    let placed = false;
-    
-    // Try to place in existing column
-    for (let colIndex = 0; colIndex < columns.length; colIndex++) {
-      const column = columns[colIndex];
-      const lastBlock = column[column.length - 1];
-      
-      // Check if block doesn't overlap with last block in column
-      if (getStart(block) >= getEnd(lastBlock)) {
-        column.push(block);
-        blockColumns.set(block.id, colIndex);
-        placed = true;
-        break;
-      }
-    }
-    
-    // If couldn't place, create new column
-    if (!placed) {
-      columns.push([block]);
-      blockColumns.set(block.id, columns.length - 1);
+  const sortedBlocks = [...blocks].sort((a, b) => getStart(a) - getStart(b) || getEnd(a) - getEnd(b));
+
+  // Group into overlap clusters
+  const clusters = [];
+  let currentCluster = [];
+  let clusterEnd = -Infinity;
+
+  sortedBlocks.forEach((block) => {
+    const start = getStart(block);
+    const end = getEnd(block);
+    if (currentCluster.length === 0 || start < clusterEnd) {
+      currentCluster.push(block);
+      clusterEnd = Math.max(clusterEnd, end);
+    } else {
+      clusters.push(currentCluster);
+      currentCluster = [block];
+      clusterEnd = end;
     }
   });
+  if (currentCluster.length) clusters.push(currentCluster);
 
-  // Assign column and totalColumns to each block
-  const totalColumns = columns.length;
-  return sortedBlocks.map(block => ({
+  const layoutMap = new Map();
+
+  clusters.forEach((cluster) => {
+    if (cluster.length === 1) {
+      layoutMap.set(getKey(cluster[0]), { column: 0, totalColumns: 1 });
+      return;
+    }
+
+    const columns = [];
+    const blockColumns = new Map();
+
+    cluster.forEach((block) => {
+      let placed = false;
+      for (let colIndex = 0; colIndex < columns.length; colIndex++) {
+        const hasOverlap = columns[colIndex].some((existing) => overlaps(block, existing));
+        if (!hasOverlap) {
+          columns[colIndex].push(block);
+          blockColumns.set(getKey(block), colIndex);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        columns.push([block]);
+        blockColumns.set(getKey(block), columns.length - 1);
+      }
+    });
+
+    const totalColumns = columns.length;
+    cluster.forEach((block) => {
+      layoutMap.set(getKey(block), {
+        column: blockColumns.get(getKey(block)) ?? 0,
+        totalColumns,
+      });
+    });
+  });
+
+  return sortedBlocks.map((block) => ({
     ...block,
-    column: blockColumns.get(block.id) || 0,
-    totalColumns,
+    ...(layoutMap.get(getKey(block)) || { column: 0, totalColumns: 1 }),
   }));
 };

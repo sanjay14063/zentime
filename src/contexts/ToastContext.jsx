@@ -23,7 +23,15 @@ export const ToastProvider = ({ children }) => {
       });
     }
 
-    setToasts((prev) => [...prev.slice(-4), { id, message, type: options.type || 'success' }]);
+    setToasts((prev) => [
+      ...prev.slice(-4),
+      {
+        id,
+        message,
+        type: options.type || 'success',
+        action: options.action || null,
+      },
+    ]);
 
     window.setTimeout(() => dismiss(id), duration);
     return id;
@@ -44,7 +52,19 @@ export const ToastProvider = ({ children }) => {
               exit={{ opacity: 0, y: -4 }}
               className={`zen-toast zen-toast--${toast.type}`}
             >
-              {toast.message}
+              <span>{toast.message}</span>
+              {toast.action && (
+                <button
+                  type="button"
+                  className="zen-toast__action"
+                  onClick={() => {
+                    toast.action.onClick?.();
+                    dismiss(toast.id);
+                  }}
+                >
+                  {toast.action.label || 'Undo'}
+                </button>
+              )}
             </motion.div>
           ))}
         </AnimatePresence>

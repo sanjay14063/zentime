@@ -1,22 +1,19 @@
 /**
- * Today's Plan Component
- * 
- * Primary view showing 3-6 focus blocks max
- * Ordered, minimal, actionable
- * 
- * Features:
- * - Commitment flow ("I commit to today's plan")
- * - Execution tracking
- * - Regeneration on slip
+ * Today's Plan — calm vertical timeline
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { format } from 'date-fns';
-import { HiCheckCircle, HiClock, HiLightningBolt, HiLink, HiPlay, HiRefresh } from 'react-icons/hi';
+import {
+  HiLink,
+  HiPlay,
+  HiRefresh,
+} from 'react-icons/hi';
 import FocusMode from './FocusMode';
 import { minutesToTimeString } from '../services/normalization';
 import { useAppState } from '../state/appState';
+import { useToast } from '../contexts/ToastContext';
 import { useTodaysPlanController } from '../state/useTodaysPlanController';
 import './TodaysPlan.css';
 
@@ -24,7 +21,8 @@ const TodaysPlan = () => {
   const [selectedBlock, setSelectedBlock] = useState(null);
   const [selectedTask, setSelectedTask] = useState(null);
   const [showFocusMode, setShowFocusMode] = useState(false);
-  const { dispatch } = useAppState();
+  const { state, dispatch } = useAppState();
+  const { show: showToast } = useToast();
   const {
     loading,
     planning,
@@ -33,6 +31,12 @@ const TodaysPlan = () => {
     calendarMessage,
     planMessage,
     timetableWithCalendar,
+    scheduleDiagnostics,
+    scheduleWarnings,
+    blockedTasks,
+    unscheduledTasks = [],
+    weeklyPlan,
+    planDate,
     forecast,
     nextBestTask,
     currentEnergy,
@@ -42,109 +46,280 @@ const TodaysPlan = () => {
     resolveTaskExecution,
   } = useTodaysPlanController();
 
+  const nowMinutes = (new Date().getHours() * 60) + new Date().getMinutes();
+  const displayDate = planDate ? new Date(`${planDate}T12:00:00`) : new Date();
+
+  const blockedIds = useMemo(
+    () => new Set(blockedTasks.map((t) => t.id)),
+    [blockedTasks]
+  );
+
+  const timelineItems = useMemo(() => {
+    return timetableWithCalendar
+      .filter((block) => block.endMinutes > nowMinutes - 120 || block.type === 'scheduled')
+      .sort((a, b) => a.startMinutes - b.startMinutes)
+      .map((block) => {
+        const taskId = block.taskId;
+        const execStatus = taskId ? state.executionState[taskId]?.status : null;
+        const isCompleted = execStatus === 'completed';
+        const isTask = block.type === 'scheduled';
+        const isActive = isTask && (
+          state.currentTaskId === taskId ||
+          (nowMinutes >= block.startMinutes && nowMinutes < block.endMinutes && !isCompleted)
+        );
+        const isCommitment = block.sourceType === 'commitment' || block.sourceType === 'calendar';
+
+        let status = 'upcoming';
+        if (isCompleted) status = 'completed';
+        else if (isActive) status = 'active';
+        else if (taskId && blockedIds.has(taskId)) status = 'blocked';
+
+        return { block, status, isTask, isCommitment };
+      });
+  }, [timetableWithCalendar, state.executionState, state.currentTaskId, nowMinutes, blockedIds]);
+
+  const backlogTasks = useMemo(
+    () => unscheduledTasks.filter((t) => t.bucket === 'backlog'),
+    [unscheduledTasks]
+  );
+  const otherUnscheduled = useMemo(
+    () => unscheduledTasks.filter((t) => t.bucket !== 'backlog'),
+    [unscheduledTasks]
+  );
+
+  const weeklyTarget = weeklyPlan?.strategy?.weeklyTargetMinutes || 0;
+  const weeklyScheduled = weeklyPlan?.strategy?.weeklyScheduledMinutes || 0;
+  const targetPct = weeklyTarget > 0 ? Math.min(100, (weeklyScheduled / weeklyTarget) * 100) : 0;
+
   const startTaskExecution = (block) => {
     const task = startFromBlock(block);
     if (!task) return;
     setSelectedTask(task);
     setShowFocusMode(true);
     setSelectedBlock(null);
+    showToast(`Focus started: ${task.title}`, { soundEvent: 'timer_start', duration: 1800 });
   };
 
   if (loading) {
-    return <div style={{ padding: 'var(--spacing-8)', textAlign: 'center' }}>Loading plan...</div>;
+    return (
+      <div className="today-plan-loading page-shell">
+        <div className="skeleton skeleton-title" />
+        <div className="skeleton skeleton-text" style={{ width: '30%' }} />
+        <div className="skeleton" style={{ height: 100, marginTop: 24 }} />
+        <div className="skeleton" style={{ height: 100, marginTop: 16 }} />
+      </div>
+    );
   }
-  const pxPerMinute = 1;
-  const dayStart = 8 * 60;
-  const dayEnd = 23 * 60;
-  const hourCount = Math.floor((dayEnd - dayStart) / 60) + 1;
-  const visibleBlocks = timetableWithCalendar.filter(
-    (block) => block.endMinutes > dayStart && block.startMinutes < dayEnd
-  );
 
   return (
-    <div className="today-plan-shell" style={{ padding: 'var(--spacing-6)', minHeight: '100%' }}>
-      <div style={{ marginBottom: 'var(--spacing-4)', display: 'flex', justifyContent: 'space-between', alignItems: 'end', gap: 'var(--spacing-3)', flexWrap: 'wrap' }}>
+    <div className="today-plan-shell page-shell">
+      <header className="today-plan-header">
         <div>
-          <h1 style={{ margin: 0, fontSize: '30px' }}>Today&apos;s Plan</h1>
-          <p style={{ margin: '6px 0 0', color: 'var(--text-color-light)' }}>{format(new Date(), 'EEEE, MMM d')}</p>
+          <h1 className="today-plan-header__title">Today</h1>
+          <p className="today-plan-header__date">{format(displayDate, 'EEEE, MMMM d')}</p>
         </div>
-        <div style={{ display: 'flex', gap: 'var(--spacing-2)' }}>
-          <button className="today-plan-btn today-plan-btn-secondary" onClick={syncCalendar} disabled={calendarActionLoading} style={{ border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '10px 12px', background: 'var(--secondary-bg)', cursor: 'pointer' }}>
-            {calendarConnection?.status === 'connected' ? <HiRefresh /> : <HiLink />} {calendarConnection?.status === 'connected' ? 'Sync' : 'Connect Google Calendar'}
+        <div className="today-plan-actions">
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={syncCalendar}
+            disabled={calendarActionLoading}
+            type="button"
+          >
+            {calendarConnection?.status === 'connected' ? (
+              <HiRefresh className="icon icon-sm" />
+            ) : (
+              <HiLink className="icon icon-sm" />
+            )}
+            {calendarConnection?.status === 'connected'
+              ? calendarActionLoading ? 'Syncing…' : 'Sync'
+              : 'Calendar'}
           </button>
-          <button className="today-plan-btn today-plan-btn-primary" onClick={planDay} disabled={planning} style={{ border: 'none', borderRadius: 'var(--radius-md)', padding: '10px 14px', background: 'var(--primary-color)', color: '#fff', cursor: 'pointer' }}>
-            <HiLightningBolt /> Plan My Day
+          <button
+            className="btn btn-primary btn-sm"
+            onClick={planDay}
+            disabled={planning}
+            type="button"
+          >
+            {planning ? 'Planning…' : 'Plan day'}
           </button>
         </div>
-      </div>
+      </header>
 
-      <div className="today-plan-hero" style={{ marginBottom: 'var(--spacing-4)', padding: 'var(--spacing-4)', borderRadius: 'var(--radius-lg)', background: 'rgba(35,131,226,0.08)', border: '1px solid rgba(35,131,226,0.2)' }}>
-        <div style={{ fontSize: '12px', textTransform: 'uppercase', color: 'var(--text-color-light)' }}>Next Task</div>
-        <div style={{ fontWeight: 700, marginTop: 4 }}>{nextBestTask?.name || 'Generate a plan to get a recommendation'}</div>
-        <div style={{ marginTop: 4, fontSize: '13px', color: 'var(--text-color-light)' }}>{forecast.bestMove}</div>
-      </div>
+      {weeklyTarget > 0 && (
+        <section className="today-plan-target">
+          <div className="today-plan-target__label">Weekly target</div>
+          <div className="today-plan-target__bar">
+            <div className="today-plan-target__fill" style={{ width: `${targetPct}%` }} />
+          </div>
+          <div className="today-plan-target__meta">
+            <span>{Math.round(weeklyScheduled / 60)}h committed</span>
+            <span>{Math.round(weeklyTarget / 60)}h realistic capacity</span>
+          </div>
+        </section>
+      )}
 
       {(planMessage || calendarMessage) && (
-        <div style={{ marginBottom: 'var(--spacing-4)', padding: 'var(--spacing-3)', borderRadius: 'var(--radius-md)', background: 'var(--secondary-bg)', border: '1px solid var(--border-color)' }}>
-          {planMessage || calendarMessage}
+        <div className="alert alert--info">{planMessage || calendarMessage}</div>
+      )}
+
+      {scheduleWarnings?.some((w) => w.type === 'capacity' || w.type === 'unscheduled') && (
+        <div className="alert alert--warning">
+          {scheduleWarnings.find((w) => w.type === 'capacity' || w.type === 'unscheduled')?.message}
         </div>
       )}
 
-      <div className="today-plan-timeline" style={{ display: 'grid', gridTemplateColumns: '72px 1fr', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-lg)', overflow: 'hidden', minHeight: `${(dayEnd - dayStart) * pxPerMinute}px`, background: 'var(--secondary-bg)' }}>
-        <div style={{ borderRight: '1px solid var(--border-color)', background: 'var(--bg-color)' }}>
-          {Array.from({ length: hourCount }, (_, i) => (dayStart / 60) + i).map((hour) => (
-            <div key={hour} style={{ height: `${60 * pxPerMinute}px`, padding: '4px 8px', fontSize: '12px', color: 'var(--text-color-light)', borderTop: '1px solid var(--border-color)' }}>
-              {String(hour).padStart(2, '0')}:00
-            </div>
+      {timelineItems.length === 0 ? (
+        <div className="today-plan-empty-state">
+          <p className="today-plan-empty-state__title">Nothing scheduled yet</p>
+          <p className="today-plan-empty-state__desc">
+            {forecast.bestMove || 'Plan your day to see a calm, realistic timeline of focus sessions.'}
+          </p>
+          <button className="btn btn-primary" onClick={planDay} disabled={planning} type="button">
+            {planning ? 'Planning…' : 'Plan day'}
+          </button>
+        </div>
+      ) : (
+        <div className="today-plan-timeline-list">
+          {timelineItems.map(({ block, status, isTask, isCommitment }, index) => (
+            <motion.div
+              key={block.id || `${block.name}-${block.startMinutes}`}
+              className={`timeline-session timeline-session--${status}${isCommitment ? ' timeline-session--commitment' : ''}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: index * 0.04, duration: 0.25 }}
+            >
+              <div className="timeline-session__rail">
+                <div className="timeline-session__time">
+                  {minutesToTimeString(block.startMinutes)}
+                </div>
+                <div className="timeline-session__dot" />
+                {index < timelineItems.length - 1 && <div className="timeline-session__line" />}
+              </div>
+
+              <div
+                className="timeline-session__card"
+                onClick={() => {
+                  if (status !== 'blocked' && isTask) {
+                    setSelectedBlock(block);
+                    dispatch({ type: 'SET_SELECTED_BLOCK', payload: block });
+                  }
+                }}
+                role={isTask ? 'button' : undefined}
+                tabIndex={isTask ? 0 : undefined}
+              >
+                {isCommitment && (
+                  <div className="timeline-session__commitment">
+                    {block.sourceType === 'calendar' ? 'Calendar' : 'Commitment'}
+                  </div>
+                )}
+                <h3 className="timeline-session__task">{block.name}</h3>
+                <div className="timeline-session__meta">
+                  {minutesToTimeString(block.startMinutes)} – {minutesToTimeString(block.endMinutes)}
+                  {block.duration ? ` · ${block.duration}m` : ''}
+                  {block.why && isTask ? ` · ${block.why}` : ''}
+                </div>
+
+                {isTask && status !== 'completed' && status !== 'blocked' && (
+                  <div className="timeline-session__actions">
+                    {status === 'active' ? (
+                      <button
+                        className="btn btn-primary btn-sm"
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startTaskExecution(block);
+                        }}
+                      >
+                        <HiPlay className="icon icon-sm" />
+                        Focus now
+                      </button>
+                    ) : (
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startTaskExecution(block);
+                        }}
+                      >
+                        <HiPlay className="icon icon-sm" />
+                        Start
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {status === 'active' && (
+                  <span className="badge badge--primary" style={{ marginTop: 'var(--spacing-3)' }}>Now</span>
+                )}
+                {status === 'completed' && (
+                  <span className="badge badge--success" style={{ marginTop: 'var(--spacing-3)' }}>Done</span>
+                )}
+              </div>
+            </motion.div>
           ))}
         </div>
-        <div style={{ position: 'relative' }}>
-          {visibleBlocks.length === 0 && (
-            <div
-              className="today-plan-empty"
-              style={{
-                position: 'absolute',
-                inset: 0,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: 'var(--spacing-6)',
-                color: 'var(--text-color-light)',
-                fontSize: 14,
-                textAlign: 'center',
-              }}
-            >
-              No scheduled items yet. Use Plan My Day to build your timeline.
-            </div>
-          )}
-          {visibleBlocks.map((block, idx) => {
-            const top = (block.startMinutes - dayStart) * pxPerMinute;
-            const blockHeight = Math.max(24, block.duration * pxPerMinute);
-            const background = block.type === 'scheduled' ? 'linear-gradient(135deg, #1d4ed8, #0ea5e9)' : (block.sourceType === 'calendar' ? 'linear-gradient(135deg, #7c3aed, #ef4444)' : '#e5e7eb');
-            const color = block.type !== 'scheduled' && block.sourceType !== 'calendar' ? '#374151' : '#fff';
-            return (
-              <motion.div className="today-plan-block" key={`${block.name}-${idx}`} whileHover={{ scale: 1.01 }} onClick={() => {
-                setSelectedBlock(block);
-                dispatch({ type: 'SET_SELECTED_BLOCK', payload: block });
-              }} style={{ position: 'absolute', top, left: 12, right: 12, minHeight: blockHeight, borderRadius: 12, padding: '10px 12px', background, color, cursor: 'pointer', boxShadow: 'var(--shadow-sm)', overflow: 'hidden' }}>
-                <div style={{ fontSize: 11, opacity: 0.9 }}>{minutesToTimeString(block.startMinutes)} - {minutesToTimeString(block.endMinutes)}</div>
-                <div style={{ fontWeight: 700 }}>{block.name}</div>
-              </motion.div>
-            );
-          })}
-        </div>
-      </div>
+      )}
+
+      {(backlogTasks.length > 0 || otherUnscheduled.length > 0) && (
+        <section className="today-plan-backlog">
+          <h2 className="today-plan-backlog__title">
+            {backlogTasks.length > 0 ? 'Not this week' : 'Needs attention'}
+          </h2>
+          <p className="today-plan-backlog__desc">
+            {backlogTasks.length > 0
+              ? 'These tasks are held in backlog — the plan commits to what you can realistically finish.'
+              : 'These tasks could not be scheduled due to dependencies or constraints.'}
+          </p>
+          <div className="today-plan-backlog__list">
+            {[...backlogTasks, ...otherUnscheduled].map((item) => (
+              <div key={item.taskId || item.title} className="backlog-item">
+                <div>
+                  <div className="backlog-item__title">{item.title}</div>
+                  <div className="backlog-item__reason">{item.reason}</div>
+                </div>
+                <span className="badge badge--muted">
+                  {item.bucket === 'backlog' ? 'Backlog' : 'Unscheduled'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {import.meta.env.DEV && scheduleDiagnostics && (
+        <p className="text-xs text-muted" style={{ marginTop: 'var(--spacing-8)', opacity: 0.5 }}>
+          Dev: {scheduleDiagnostics.scheduledTaskCount}/{scheduleDiagnostics.taskCount} scheduled
+        </p>
+      )}
 
       {showFocusMode && selectedTask && (
         <FocusMode
           task={selectedTask}
           currentEnergy={currentEnergy}
+          nextTask={
+            nextBestTask?.taskId && nextBestTask.taskId !== selectedTask.id
+              ? { id: nextBestTask.taskId, title: nextBestTask.name }
+              : null
+          }
           onExit={() => {
             setShowFocusMode(false);
             setSelectedTask(null);
           }}
-          onComplete={async (task) => {
+          onComplete={async (task, options = {}) => {
             await resolveTaskExecution(task);
+            showToast(
+              task.sessionOutcome === 'partial' ? 'Progress saved' : 'Session complete.',
+              { sound: task.sessionOutcome !== 'partial', duration: 2200 }
+            );
+            if (options.continueNext && nextBestTask?.taskId && nextBestTask.taskId !== task.id) {
+              const next = startFromBlock(nextBestTask);
+              if (next) {
+                setSelectedTask(next);
+                showToast(`Next: ${next.title}`, { soundEvent: 'timer_start', duration: 1800 });
+                return;
+              }
+            }
             setShowFocusMode(false);
             setSelectedTask(null);
           }}
@@ -153,17 +328,40 @@ const TodaysPlan = () => {
 
       <AnimatePresence>
         {selectedBlock && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSelectedBlock(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200 }}>
-            <motion.div className="today-plan-modal-card" initial={{ y: 12, opacity: 0 }} animate={{ y: 0, opacity: 1 }} onClick={(e) => e.stopPropagation()} style={{ width: 'min(460px, 92vw)', background: 'var(--secondary-bg)', borderRadius: 16, border: '1px solid var(--border-color)', padding: 'var(--spacing-5)' }}>
-              <div style={{ fontSize: 12, color: 'var(--text-color-light)' }}>{minutesToTimeString(selectedBlock.startMinutes)} - {minutesToTimeString(selectedBlock.endMinutes)} • {selectedBlock.duration}m</div>
-              <h3 style={{ marginTop: 6, marginBottom: 8 }}>{selectedBlock.name}</h3>
-              <div style={{ color: 'var(--text-color-light)', marginBottom: 'var(--spacing-4)' }}>{selectedBlock.why || 'Scheduled to keep your day balanced.'}</div>
-              {selectedBlock.type === 'scheduled' ? (
-                <button className="today-plan-btn today-plan-btn-primary" onClick={() => startTaskExecution(selectedBlock)} style={{ width: '100%', border: 'none', borderRadius: 'var(--radius-md)', padding: '10px 14px', background: 'var(--primary-color)', color: '#fff', cursor: 'pointer' }}>
-                  <HiPlay /> Start Session
+          <motion.div
+            className="today-plan-modal-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setSelectedBlock(null)}
+          >
+            <motion.div
+              className="today-plan-modal-card card"
+              initial={{ y: 12, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 12, opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="text-xs text-muted">
+                {minutesToTimeString(selectedBlock.startMinutes)} – {minutesToTimeString(selectedBlock.endMinutes)}
+              </div>
+              <h3 style={{ margin: 'var(--spacing-2) 0', fontSize: 'var(--font-size-xl)' }}>
+                {selectedBlock.name}
+              </h3>
+              <p className="text-sm text-muted" style={{ marginBottom: 'var(--spacing-5)' }}>
+                {selectedBlock.why || 'Scheduled focus block.'}
+              </p>
+              {selectedBlock.type === 'scheduled' && (
+                <button
+                  className="btn btn-primary"
+                  style={{ width: '100%' }}
+                  type="button"
+                  onClick={() => startTaskExecution(selectedBlock)}
+                >
+                  <HiPlay className="icon icon-sm" />
+                  Start session
                 </button>
-              ) : (
-                <div style={{ display: 'flex', alignItems: 'center', color: 'var(--text-color-light)', gap: 8 }}><HiClock /> No focus session for this block.</div>
               )}
             </motion.div>
           </motion.div>

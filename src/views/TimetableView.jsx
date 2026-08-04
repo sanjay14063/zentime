@@ -9,13 +9,13 @@
 
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { startOfWeek, addWeeks, subWeeks, format } from 'date-fns';
+import { startOfWeek, addWeeks, subWeeks, format, formatDistanceToNow } from 'date-fns';
 import { HiCalendar, HiChevronLeft, HiChevronRight, HiLink, HiRefresh, HiXCircle, HiPencil } from 'react-icons/hi';
 import { TimetableProvider, useTimetable } from '../contexts/TimetableContext';
 import CalendarGrid from '../components/CalendarGrid';
 import TimetableBlockModal from '../components/TimetableBlockModal';
 import CommitmentManager from '../components/CommitmentManager';
-import { connectAndSyncGoogleCalendar, disconnectGoogleCalendar } from '../services/googleCalendar';
+import { connectAndSyncGoogleCalendar, disconnectGoogleCalendar, refreshGoogleCalendar } from '../services/googleCalendar';
 
 const TimetableViewContent = () => {
   const {
@@ -26,7 +26,6 @@ const TimetableViewContent = () => {
     loading,
     editingBlock,
     setEditingBlock,
-    googleCalendarEvents,
     calendarConnection,
     createBlock,
     updateBlock,
@@ -35,7 +34,6 @@ const TimetableViewContent = () => {
     resizeBlock,
   } = useTimetable();
 
-  const [creatingBlock, setCreatingBlock] = useState(null);
   const [calendarActionLoading, setCalendarActionLoading] = useState(false);
   const [calendarMessage, setCalendarMessage] = useState(null);
   const [showCommitmentManager, setShowCommitmentManager] = useState(false);
@@ -49,7 +47,6 @@ const TimetableViewContent = () => {
       day,
       category: 'other',
     };
-    setCreatingBlock(newBlock);
     setEditingBlock(newBlock);
   };
 
@@ -62,12 +59,18 @@ const TimetableViewContent = () => {
       day,
       category: 'other',
     };
-    setCreatingBlock(newBlock);
     setEditingBlock(newBlock);
   };
 
   // Handle block click (edit)
   const handleBlockClick = (block) => {
+    if (block.sourceType === 'task') {
+      return;
+    }
+    if (block.readOnly) {
+      setShowCommitmentManager(true);
+      return;
+    }
     // If it's an occurrence, find the parent block
     if (block.isOccurrence && block.parentBlockId) {
       // Find parent block from all blocks
@@ -107,7 +110,6 @@ const TimetableViewContent = () => {
         await createBlock(blockData);
       }
       setEditingBlock(null);
-      setCreatingBlock(null);
     } catch (error) {
       console.error('Error saving block:', error);
       alert('Failed to save block. Please try again.');
@@ -151,13 +153,35 @@ const TimetableViewContent = () => {
       const result = await connectAndSyncGoogleCalendar(currentUser);
       setCalendarMessage({
         type: 'success',
-        text: `Imported ${result.importedCount} timed events from Google Calendar.`,
+        text: `Calendar connected. Imported ${result.importedCount} timed events.`,
       });
     } catch (error) {
       console.error('Error syncing Google Calendar:', error);
       setCalendarMessage({
         type: 'error',
         text: error.message || 'Could not connect Google Calendar.',
+      });
+    } finally {
+      setCalendarActionLoading(false);
+    }
+  };
+
+  const handleRefreshCalendar = async () => {
+    if (!currentUser) return;
+
+    setCalendarActionLoading(true);
+    setCalendarMessage({ type: 'info', text: 'Syncing calendar...' });
+    try {
+      const result = await refreshGoogleCalendar(currentUser);
+      setCalendarMessage({
+        type: 'success',
+        text: `Calendar updated. ${result.importedCount} timed events synced.`,
+      });
+    } catch (error) {
+      console.error('Error refreshing Google Calendar:', error);
+      setCalendarMessage({
+        type: 'error',
+        text: error.message || 'Could not refresh Google Calendar.',
       });
     } finally {
       setCalendarActionLoading(false);
@@ -198,6 +222,10 @@ const TimetableViewContent = () => {
     );
   }
 
+  const lastSyncedLabel = calendarConnection?.lastSyncedAt
+    ? `Last synced ${formatDistanceToNow(new Date(calendarConnection.lastSyncedAt), { addSuffix: true })}`
+    : null;
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -206,10 +234,12 @@ const TimetableViewContent = () => {
       style={{
         display: 'flex',
         flexDirection: 'column',
-        height: '100%',
-        minHeight: '100%',
+        minHeight: 'min-content',
+        width: '100%',
+        maxWidth: 'var(--container-xl)',
+        margin: '0 auto',
+        padding: 'var(--spacing-5) var(--spacing-6)',
         backgroundColor: 'var(--bg-color)',
-        padding: 'var(--spacing-4)',
       }}
     >
       {/* Header — compact; grid is the hero */}
@@ -226,20 +256,20 @@ const TimetableViewContent = () => {
       }}>
         <div>
           <h1 style={{
-            fontSize: '18px',
-            fontWeight: 600,
+            fontSize: 'var(--font-size-xl)',
+            fontWeight: 'var(--font-weight-semibold)',
             color: 'var(--text-color-dark)',
             margin: 0,
-            letterSpacing: '-0.02em',
+            letterSpacing: 'var(--letter-spacing-tight)',
             display: 'flex',
             alignItems: 'center',
             gap: 'var(--spacing-2)',
           }}>
-            <HiCalendar style={{ fontSize: '18px', color: 'var(--primary-color)' }} />
+            <HiCalendar className="icon icon-md" style={{ color: 'var(--primary-color)' }} />
             Timetable
           </h1>
           <p style={{
-            fontSize: '12px',
+            fontSize: 'var(--font-size-xs)',
             color: 'var(--text-color-light)',
             margin: 0,
           }}>
@@ -255,50 +285,21 @@ const TimetableViewContent = () => {
         }}>
           <button
             onClick={handlePreviousWeek}
-            style={{
-              padding: 'var(--spacing-2)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border-color)',
-              backgroundColor: 'var(--secondary-bg)',
-              color: 'var(--text-color)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
+            className="btn btn-secondary btn-icon"
           >
-            <HiChevronLeft style={{ fontSize: '20px' }} />
+            <HiChevronLeft className="icon icon-lg" />
           </button>
           <button
             onClick={handleToday}
-            style={{
-              padding: 'var(--spacing-2) var(--spacing-4)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border-color)',
-              backgroundColor: 'var(--secondary-bg)',
-              color: 'var(--text-color)',
-              fontSize: '14px',
-              fontWeight: 500,
-              cursor: 'pointer',
-            }}
+            className="btn btn-secondary"
           >
             Today
           </button>
           <button
             onClick={handleNextWeek}
-            style={{
-              padding: 'var(--spacing-2)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border-color)',
-              backgroundColor: 'var(--secondary-bg)',
-              color: 'var(--text-color)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
+            className="btn btn-secondary btn-icon"
           >
-            <HiChevronRight style={{ fontSize: '20px' }} />
+            <HiChevronRight className="icon icon-lg" />
           </button>
         </div>
       </div>
@@ -327,41 +328,43 @@ const TimetableViewContent = () => {
             flexWrap: 'wrap',
             gap: 'var(--spacing-2)',
           }}>
-            <button
-              onClick={handleConnectCalendar}
+            {calendarConnection?.status === 'connected' ? (
+              <button
+                onClick={handleRefreshCalendar}
+                disabled={calendarActionLoading}
+                className="btn btn-secondary btn-sm"
+              >
+                <HiRefresh className="icon icon-sm" />
+                {calendarActionLoading ? 'Syncing...' : 'Refresh Calendar'}
+              </button>
+            ) : (
+              <button
+                onClick={handleConnectCalendar}
+                disabled={calendarActionLoading}
+                className="btn btn-secondary btn-sm"
+              >
+                <HiLink className="icon icon-sm" />
+                {calendarActionLoading ? 'Connecting...' : 'Connect Google Calendar'}
+              </button>
+            )}
+
+            {calendarConnection?.status === 'connected' && (
+              <button
+                onClick={handleDisconnectCalendar}
               disabled={calendarActionLoading}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 'var(--spacing-2)',
-                padding: 'var(--spacing-2) var(--spacing-3)',
-                borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--border-color)',
-                backgroundColor: calendarConnection?.status === 'connected' ? 'rgba(52, 168, 83, 0.12)' : 'var(--bg-color)',
-                color: calendarConnection?.status === 'connected' ? '#166534' : 'var(--text-color)',
-                fontSize: '13px',
-                cursor: calendarActionLoading ? 'wait' : 'pointer',
-              }}
+              className="btn btn-secondary btn-sm"
+              style={{ color: 'var(--text-color-light)' }}
             >
-              {calendarConnection?.status === 'connected' ? 'Sync now' : 'Connect Calendar'}
-            </button>
+                <HiXCircle className="icon icon-sm" />
+                Disconnect
+              </button>
+            )}
 
             <button
               onClick={() => setShowCommitmentManager(true)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 'var(--spacing-2)',
-                padding: 'var(--spacing-2) var(--spacing-3)',
-                borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'var(--bg-color)',
-                color: 'var(--text-color)',
-                fontSize: '13px',
-                cursor: 'pointer',
-              }}
+              className="btn btn-secondary btn-sm"
             >
-              <HiPencil />
+              <HiPencil className="icon icon-sm" />
               Edit Commitments
             </button>
           </div>
@@ -372,11 +375,16 @@ const TimetableViewContent = () => {
             padding: 'var(--spacing-2) var(--spacing-3)',
             borderRadius: 'var(--radius-md)',
             fontSize: '13px',
-            color: calendarMessage.type === 'success' ? '#166534' : '#b91c1c',
-            backgroundColor: calendarMessage.type === 'success' ? 'rgba(52, 168, 83, 0.1)' : 'rgba(239, 68, 68, 0.12)',
-            border: `1px solid ${calendarMessage.type === 'success' ? 'rgba(52, 168, 83, 0.2)' : 'rgba(239, 68, 68, 0.2)'}`,
+            color: calendarMessage.type === 'success' ? '#166534' : calendarMessage.type === 'info' ? 'var(--primary-color)' : '#b91c1c',
+            backgroundColor: calendarMessage.type === 'success' ? 'rgba(52, 168, 83, 0.1)' : calendarMessage.type === 'info' ? 'rgba(35, 131, 226, 0.1)' : 'rgba(239, 68, 68, 0.12)',
+            border: `1px solid ${calendarMessage.type === 'success' ? 'rgba(52, 168, 83, 0.2)' : calendarMessage.type === 'info' ? 'rgba(35, 131, 226, 0.2)' : 'rgba(239, 68, 68, 0.2)'}`,
           }}>
             {calendarMessage.text}
+          </div>
+        )}
+        {lastSyncedLabel && (
+          <div style={{ color: 'var(--text-color-light)', fontSize: '12px' }}>
+            {lastSyncedLabel}
           </div>
         )}
       </div>
@@ -405,7 +413,6 @@ const TimetableViewContent = () => {
           onSave={handleSave}
           onCancel={() => {
             setEditingBlock(null);
-            setCreatingBlock(null);
           }}
           onDelete={handleDelete}
         />

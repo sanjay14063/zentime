@@ -7,13 +7,17 @@ import { formatTaskDuration, updateEstimatedDuration, saveActionCue } from '../s
 
 const DEFAULT_FOCUS_MINUTES = 25;
 
-const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
-  const [secondsLeft, setSecondsLeft] = useState(DEFAULT_FOCUS_MINUTES * 60);
+const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTask = null }) => {
+  const [totalDurationSeconds, setTotalDurationSeconds] = useState(DEFAULT_FOCUS_MINUTES * 60);
+  const [endTimestamp, setEndTimestamp] = useState(null);
   const [isRunning, setIsRunning] = useState(true);
+  const [secondsLeft, setSecondsLeft] = useState(DEFAULT_FOCUS_MINUTES * 60);
   const [hasLoggedSession, setHasLoggedSession] = useState(false);
   const [sessionEnded, setSessionEnded] = useState(false);
+  const [completionSaving, setCompletionSaving] = useState(false);
   const timerRef = useRef(null);
   const startedAtRef = useRef(new Date());
+  const pausedAtRef = useRef(null);
 
   const playTone = (frequency = 660, duration = 0.08, type = 'sine') => {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -30,6 +34,13 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
     oscillator.start();
     oscillator.stop(context.currentTime + duration);
   };
+
+  const vibrate = (pattern = [10]) => {
+    if (navigator.vibrate) {
+      navigator.vibrate(pattern);
+    }
+  };
+
   const handleExit = () => {
     saveActionCue({
       type: 'next',
@@ -40,29 +51,44 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
 
   useEffect(() => {
     const configuredDuration = Number(task?.estimatedDuration || task?.estimated_duration || DEFAULT_FOCUS_MINUTES);
-    setSecondsLeft(Math.max(5, configuredDuration) * 60);
+    const duration = Math.max(5, configuredDuration) * 60;
+    setTotalDurationSeconds(duration);
+    setSecondsLeft(duration);
     setIsRunning(true);
     setHasLoggedSession(false);
     setSessionEnded(false);
     startedAtRef.current = new Date();
+    setEndTimestamp(Date.now() + duration * 1000);
+    pausedAtRef.current = null;
     return () => {
       clearInterval(timerRef.current);
     };
   }, [task?.id]);
 
+  const updateSecondsLeft = () => {
+    if (!endTimestamp) return;
+    const now = Date.now();
+    const remaining = Math.max(0, Math.ceil((endTimestamp - now) / 1000));
+    setSecondsLeft(remaining);
+    if (remaining === 0 && !hasLoggedSession) {
+      setIsRunning(false);
+    }
+  };
+
   useEffect(() => {
     clearInterval(timerRef.current);
 
-    if (!isRunning || secondsLeft <= 0) {
-      return undefined;
+    if (isRunning && endTimestamp) {
+      updateSecondsLeft();
+      timerRef.current = setInterval(() => {
+        updateSecondsLeft();
+      }, 100); // Update every 100ms for smooth countdown
+    } else if (!isRunning && pausedAtRef.current) {
+      setSecondsLeft(Math.max(0, Math.ceil((pausedAtRef.current - (endTimestamp - totalDurationSeconds * 1000)) / 1000)));
     }
 
-    timerRef.current = setInterval(() => {
-      setSecondsLeft((value) => Math.max(0, value - 1));
-    }, 1000);
-
     return () => clearInterval(timerRef.current);
-  }, [isRunning, secondsLeft]);
+  }, [isRunning, endTimestamp, totalDurationSeconds]);
 
   useEffect(() => {
     if (secondsLeft === 0 && !hasLoggedSession) {
@@ -100,6 +126,7 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
 
           setHasLoggedSession(true);
           setSessionEnded(true);
+          vibrate([50, 50, 100]); // Medium impact haptic
           playTone(780, 0.18);
           setTimeout(() => playTone(980, 0.2), 180);
         } catch (error) {
@@ -113,21 +140,46 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
 
   const toggleRunning = () => {
     playTone(540, 0.05);
-    setIsRunning((value) => !value);
+    vibrate([10]);
+    if (isRunning) {
+      pausedAtRef.current = Date.now();
+      setIsRunning(false);
+    } else {
+      // Resume, adjust end timestamp by the time we were paused
+      if (pausedAtRef.current) {
+        const pauseDuration = Date.now() - pausedAtRef.current;
+        setEndTimestamp(prev => prev + pauseDuration);
+        pausedAtRef.current = null;
+      }
+      setIsRunning(true);
+    }
   };
 
-  const completeTask = async () => {
-    onComplete?.({ ...task, sessionOutcome: 'complete' });
+  const completeTask = async (continueNext = false) => {
+    vibrate([10]);
+    playTone(600, 0.05);
+    setCompletionSaving(true);
+    try {
+      await onComplete?.({ ...task, sessionOutcome: 'complete' }, { continueNext });
+    } finally {
+      setCompletionSaving(false);
+    }
   };
 
   const completePartially = async () => {
-    onComplete?.({ ...task, sessionOutcome: 'partial' });
+    vibrate([10]);
+    playTone(500, 0.05);
+    setCompletionSaving(true);
+    try {
+      await onComplete?.({ ...task, sessionOutcome: 'partial' }, { continueNext: false });
+    } finally {
+      setCompletionSaving(false);
+    }
   };
 
   const minutes = Math.floor(secondsLeft / 60);
   const seconds = secondsLeft % 60;
-  const totalDuration = Math.max(1, Number(task?.estimatedDuration || task?.estimated_duration || DEFAULT_FOCUS_MINUTES) * 60);
-  const progress = Math.min(100, Math.max(0, ((totalDuration - secondsLeft) / totalDuration) * 100));
+  const progress = Math.min(100, Math.max(0, ((totalDurationSeconds - secondsLeft) / totalDurationSeconds) * 100));
 
   return (
     <motion.div
@@ -190,10 +242,7 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
           </div>
 
           <button
-          onClick={() => {
-            playTone(420, 0.05);
-            onExit();
-          }}
+          onClick={handleExit}
           style={{
               width: '40px',
               height: '40px',
@@ -209,13 +258,17 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
           </button>
         </div>
 
-        <div style={{
-          padding: 'var(--spacing-5)',
-          borderRadius: '22px',
-          background: 'rgba(255, 255, 255, 0.05)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          marginBottom: 'var(--spacing-5)',
-        }}>
+        <motion.div
+          initial={{ scale: 0.95, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+          style={{
+            padding: 'var(--spacing-5)',
+            borderRadius: '22px',
+            background: 'rgba(255, 255, 255, 0.05)',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            marginBottom: 'var(--spacing-5)',
+          }}>
           <div style={{
             display: 'flex',
             justifyContent: 'space-between',
@@ -223,15 +276,20 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
             gap: 'var(--spacing-4)',
             marginBottom: 'var(--spacing-3)',
           }}>
-            <div style={{
-              fontSize: '64px',
-              fontWeight: 800,
-              letterSpacing: '-0.06em',
-              lineHeight: 1,
-              fontVariantNumeric: 'tabular-nums',
-            }}>
+            <motion.div
+              key={`${minutes}-${seconds}`}
+              initial={{ y: 5, opacity: 0.8 }}
+              animate={{ y: 0, opacity: 1 }}
+              transition={{ duration: 0.15 }}
+              style={{
+                fontSize: '64px',
+                fontWeight: 800,
+                letterSpacing: '-0.06em',
+                lineHeight: 1,
+                fontVariantNumeric: 'tabular-nums',
+              }}>
               {String(minutes).padStart(2, '0')}:{String(seconds).padStart(2, '0')}
-            </div>
+            </motion.div>
             <div style={{
               minWidth: '120px',
               textAlign: 'right',
@@ -248,15 +306,17 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
             background: 'rgba(255, 255, 255, 0.08)',
             overflow: 'hidden',
           }}>
-            <div style={{
-              width: `${progress}%`,
-              height: '100%',
-              borderRadius: '999px',
-              background: 'linear-gradient(90deg, #22c55e, #38bdf8)',
-              transition: 'width 0.3s ease',
-            }} />
+            <motion.div
+              initial={{ width: 0 }}
+              animate={{ width: `${progress}%` }}
+              transition={{ type: 'spring', stiffness: 100, damping: 20 }}
+              style={{
+                height: '100%',
+                borderRadius: '999px',
+                background: 'linear-gradient(90deg, #22c55e, #38bdf8)',
+              }} />
           </div>
-        </div>
+        </motion.div>
 
         <div style={{
           display: 'flex',
@@ -264,7 +324,9 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
           justifyContent: 'center',
           flexWrap: 'wrap',
         }}>
-          <button
+          <motion.button
+            whileHover={{ scale: 1.02, backgroundColor: 'rgba(255, 255, 255, 0.08)' }}
+            whileTap={{ scale: 0.98 }}
             onClick={toggleRunning}
             style={{
               padding: 'var(--spacing-3) var(--spacing-5)',
@@ -282,9 +344,11 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
           >
             {isRunning ? <HiPause /> : <HiPlay />}
             {isRunning ? 'Pause' : 'Resume'}
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
+            whileHover={{ scale: 1.02, backgroundColor: 'rgba(255, 255, 255, 0.08)' }}
+            whileTap={{ scale: 0.98 }}
             onClick={handleExit}
             style={{
               padding: 'var(--spacing-3) var(--spacing-5)',
@@ -302,7 +366,7 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
           >
             <HiX />
             Exit
-          </button>
+          </motion.button>
 
           {hasLoggedSession && !sessionEnded && (
             <div style={{
@@ -323,23 +387,64 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete }) => {
         </div>
 
         {sessionEnded && (
-          <div style={{
-            marginTop: 'var(--spacing-4)',
-            padding: 'var(--spacing-4)',
-            borderRadius: '16px',
-            border: '1px solid rgba(255, 255, 255, 0.16)',
-            background: 'rgba(255, 255, 255, 0.04)',
-          }}>
-            <div style={{ marginBottom: 'var(--spacing-3)', fontWeight: 600 }}>Session complete. How did this block go?</div>
-            <div style={{ display: 'flex', gap: 'var(--spacing-2)' }}>
-              <button onClick={completeTask} style={{ flex: 1, padding: '10px', borderRadius: 12, border: 'none', background: '#22c55e', color: 'white', cursor: 'pointer' }}>
-                Mark Complete
-              </button>
-              <button onClick={completePartially} style={{ flex: 1, padding: '10px', borderRadius: 12, border: '1px solid rgba(255,255,255,0.2)', background: 'transparent', color: 'white', cursor: 'pointer' }}>
-                Partially Complete
-              </button>
+          <motion.div
+            initial={{ y: 20, opacity: 0, scale: 0.95 }}
+            animate={{ y: 0, opacity: 1, scale: 1 }}
+            transition={{ type: 'spring', stiffness: 250, damping: 25, delay: 0.2 }}
+            style={{
+              marginTop: 'var(--spacing-4)',
+              padding: 'var(--spacing-4)',
+              borderRadius: '16px',
+              border: '1px solid rgba(255, 255, 255, 0.16)',
+              background: 'rgba(255, 255, 255, 0.04)',
+            }}>
+            <div style={{ marginBottom: 'var(--spacing-1)', fontWeight: 600 }}>Nice. Keep the thread warm.</div>
+            <div style={{ marginBottom: 'var(--spacing-3)', color: 'rgba(255,255,255,0.68)', fontSize: 13 }}>
+              Mark the task, then continue while the start cost is low.
             </div>
-          </div>
+            {nextTask && (
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                disabled={completionSaving}
+                onClick={() => completeTask(true)}
+                style={{
+                  width: '100%',
+                  padding: '12px',
+                  borderRadius: 12,
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #22c55e, #0ea5e9)',
+                  color: 'white',
+                  cursor: completionSaving ? 'wait' : 'pointer',
+                  fontWeight: 700,
+                  marginBottom: 'var(--spacing-2)',
+                  textAlign: 'left',
+                }}
+              >
+                Continue with: {nextTask.title}
+              </motion.button>
+            )}
+            <div style={{ display: 'flex', gap: 'var(--spacing-2)' }}>
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                disabled={completionSaving}
+                onClick={() => completeTask(false)}
+                style={{ flex: 1, padding: '10px', borderRadius: 12, border: 'none', background: nextTask ? 'rgba(34,197,94,0.22)' : '#22c55e', color: 'white', cursor: completionSaving ? 'wait' : 'pointer' }}
+              >
+                Complete
+              </motion.button>
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                disabled={completionSaving}
+                onClick={completePartially}
+                style={{ flex: 1, padding: '10px', borderRadius: 12, border: '1px solid rgba(255,255,255,0.2)', background: 'transparent', color: 'white', cursor: completionSaving ? 'wait' : 'pointer' }}
+              >
+                Partially Complete
+              </motion.button>
+            </div>
+          </motion.div>
         )}
       </div>
     </motion.div>

@@ -5,7 +5,7 @@ import {
   onAuthStateChanged,
   GoogleAuthProvider 
 } from 'firebase/auth';
-import { auth, googleProvider } from '../firebase/config';
+import { auth, authPersistenceReady, googleProvider } from '../firebase/config';
 
 const AuthContext = createContext();
 
@@ -32,6 +32,7 @@ export const AuthProvider = ({ children }) => {
 
   const signInWithGoogle = async () => {
     try {
+      await authPersistenceReady;
       const result = await signInWithPopup(auth, googleProvider);
       return result.user;
     } catch (error) {

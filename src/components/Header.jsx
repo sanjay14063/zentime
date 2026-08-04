@@ -2,17 +2,21 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTheme } from '../ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
-import { HiMoon, HiSun, HiUserCircle, HiLogout } from 'react-icons/hi';
-import { motion } from 'framer-motion';
+import { HiCog, HiLockClosed, HiLogout, HiMoon, HiSearch, HiSun, HiUser } from 'react-icons/hi';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useAppState } from '../state/appState';
 import ConfirmPopover from './ConfirmPopover';
+import '../Header.css';
 
 const Header = () => {
   const { isDarkMode, toggleDarkMode } = useTheme();
   const { user, logout } = useAuth();
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [avatarError, setAvatarError] = useState(false);
   const logoutBtnRef = useRef(null);
+  const profileMenuRef = useRef(null);
   const { state } = useAppState();
   const location = useLocation();
   const navigate = useNavigate();
@@ -25,6 +29,21 @@ const Header = () => {
     const params = new URLSearchParams(location.search);
     setSearchQuery(params.get('q') || '');
   }, [location.search]);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [user?.photoURL]);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return undefined;
+    const closeOnOutsideClick = (event) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(event.target)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
+  }, [profileMenuOpen]);
 
   const handleSearchSubmit = (event) => {
     event.preventDefault();
@@ -52,139 +71,145 @@ const Header = () => {
 
   return (
     <motion.header
-      initial={{ y: -20, opacity: 0 }}
+      initial={{ y: -8, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
-      transition={{ duration: 0.3 }}
-      style={{
-        minHeight: '72px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: '0 var(--spacing-6)',
-        backgroundColor: 'var(--secondary-bg)',
-        borderBottom: '1px solid var(--border-color)',
-        position: 'sticky',
-        top: 0,
-        zIndex: 100,
-      }}
+      transition={{ duration: 0.25 }}
+      className="app-header"
     >
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 'var(--spacing-4)',
-      }}>
-        <h1 style={{
-          fontSize: '16px',
-          fontWeight: 600,
-          color: 'var(--text-color-dark)',
-          margin: 0,
-        }}>
-          {user?.displayName || 'ZenTime'}
-        </h1>
+      <div className="app-header__left">
         {actionCue?.label && (
-          <div style={{
-            padding: 'var(--spacing-1) var(--spacing-3)',
-            borderRadius: '999px',
-            backgroundColor: actionCue.type === 'current' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(35, 131, 226, 0.12)',
-            color: actionCue.type === 'current' ? '#059669' : 'var(--primary-color)',
-            fontSize: '12px',
-            fontWeight: 600,
-          }}>
-            {actionCue.type === 'current' ? 'Current:' : 'Next:'} {actionCue.label}
+          <div
+            className={`app-header__cue app-header__cue--${actionCue.type}`}
+            title={actionCue.label}
+          >
+            {actionCue.type === 'current' ? 'Now' : 'Next'}: {actionCue.label}
           </div>
         )}
       </div>
 
-      <form
-        onSubmit={handleSearchSubmit}
-        style={{
-          flex: 1,
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          padding: '0 var(--spacing-4)',
-        }}
-      >
+      <form onSubmit={handleSearchSubmit} className="app-header__search">
+        <HiSearch className="icon icon-sm app-header__search-icon" aria-hidden="true" />
         <input
           type="search"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search tasks, projects, timetable..."
+          placeholder="Search tasks, projects, timetable…"
           aria-label="Global search"
-          style={{
-            width: '100%',
-            maxWidth: '420px',
-            padding: 'var(--spacing-2) var(--spacing-3)',
-            borderRadius: '999px',
-            border: '1px solid var(--border-color)',
-            backgroundColor: 'var(--input-bg)',
-            color: 'var(--text-color)',
-            fontSize: '13px',
-          }}
+          className="input input-search"
+          style={{ paddingLeft: 36 }}
         />
       </form>
 
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 'var(--spacing-3)',
-      }}>
-        {/* Theme Toggle */}
+      <div className="app-header__actions">
         <button
           onClick={toggleDarkMode}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '36px',
-            height: '36px',
-            borderRadius: 'var(--radius-md)',
-            border: 'none',
-            backgroundColor: 'transparent',
-            color: 'var(--text-color-light)',
-            cursor: 'pointer',
-            transition: 'all var(--transition-fast)',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = 'var(--hover-bg)';
-            e.currentTarget.style.color = 'var(--text-color-dark)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = 'transparent';
-            e.currentTarget.style.color = 'var(--text-color-light)';
-          }}
+          className="btn btn-icon"
           aria-label="Toggle theme"
+          type="button"
         >
           {isDarkMode ? (
-            <HiSun style={{ fontSize: '20px' }} />
+            <HiSun className="icon icon-md" />
           ) : (
-            <HiMoon style={{ fontSize: '20px' }} />
+            <HiMoon className="icon icon-md" />
           )}
         </button>
 
-        <div style={{ position: 'relative' }}>
+        <div ref={profileMenuRef} className="app-header__profile-wrap">
           <button
-            ref={logoutBtnRef}
             type="button"
-            onClick={() => setConfirmLogout(true)}
-            disabled={logoutBusy}
-            aria-label="Log out"
-            title="Log out"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: 36,
-              height: 36,
-              borderRadius: 'var(--radius-md)',
-              border: 'none',
-              background: 'transparent',
-              color: 'var(--text-color-light)',
-              cursor: logoutBusy ? 'not-allowed' : 'pointer',
-            }}
+            onClick={() => setProfileMenuOpen((open) => !open)}
+            aria-label="Open account menu"
+            aria-expanded={profileMenuOpen}
+            className={`app-header__avatar-btn${profileMenuOpen ? ' app-header__avatar-btn--open' : ''}`}
           >
-            <HiLogout style={{ fontSize: 18 }} />
+            {user?.photoURL && !avatarError ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName || 'User'}
+                className="app-header__avatar-img"
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarError(true)}
+              />
+            ) : (
+              <span className="app-header__avatar-fallback">
+                {(user?.displayName || user?.email || 'Z').charAt(0).toUpperCase()}
+              </span>
+            )}
           </button>
+
+          <AnimatePresence>
+            {profileMenuOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                transition={{ duration: 0.18, ease: [0.25, 0.1, 0.25, 1] }}
+                className="app-header__menu"
+              >
+                <div className="app-header__menu-profile">
+                  {user?.photoURL && !avatarError ? (
+                    <img
+                      src={user.photoURL}
+                      alt=""
+                      className="app-header__menu-avatar"
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarError(true)}
+                    />
+                  ) : (
+                    <span className="app-header__menu-avatar-fallback">
+                      {(user?.displayName || user?.email || 'Z').charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                  <div className="app-header__menu-identity">
+                    <div className="app-header__menu-name">
+                      {user?.displayName || 'ZenTime user'}
+                    </div>
+                    <div className="app-header__menu-email">
+                      {user?.email || 'Signed in'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="app-header__menu-divider" />
+
+                {[
+                  { label: 'Profile', icon: HiUser, path: '/settings?tab=profile' },
+                  { label: 'Security', icon: HiLockClosed, path: '/settings?tab=security' },
+                  { label: 'Settings', icon: HiCog, path: '/settings' },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        navigate(item.path);
+                      }}
+                      className="app-header__menu-item"
+                    >
+                      <Icon className="icon icon-sm" />
+                      {item.label}
+                    </button>
+                  );
+                })}
+
+                <div className="app-header__menu-divider" />
+
+                <button
+                  ref={logoutBtnRef}
+                  type="button"
+                  onClick={() => setConfirmLogout(true)}
+                  disabled={logoutBusy}
+                  className="app-header__menu-item app-header__menu-item--danger"
+                >
+                  <HiLogout className="icon icon-sm" />
+                  Log out
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <ConfirmPopover
             open={confirmLogout}
             title="Log out of ZenTime?"
@@ -197,53 +222,13 @@ const Header = () => {
               } finally {
                 setLogoutBusy(false);
                 setConfirmLogout(false);
+                setProfileMenuOpen(false);
               }
             }}
             anchorRef={logoutBtnRef}
             busy={logoutBusy}
           />
         </div>
-
-        {/* User Profile → Settings */}
-        <button
-          type="button"
-          onClick={() => navigate('/settings')}
-          aria-label="Open profile and settings"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 'var(--spacing-2)',
-            padding: 'var(--spacing-1) var(--spacing-2)',
-            borderRadius: 'var(--radius-md)',
-            cursor: 'pointer',
-            transition: 'all var(--transition-fast)',
-            border: 'none',
-            background: 'transparent',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = 'var(--hover-bg)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = 'transparent';
-          }}
-        >
-          <HiUserCircle style={{
-            fontSize: '24px',
-            color: 'var(--text-color-light)',
-          }} />
-          {user?.photoURL && (
-            <img
-              src={user.photoURL}
-              alt={user.displayName || 'User'}
-              style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '50%',
-                objectFit: 'cover',
-              }}
-            />
-          )}
-        </button>
       </div>
     </motion.header>
   );

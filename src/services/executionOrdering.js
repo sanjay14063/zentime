@@ -106,6 +106,26 @@ export const enrichTasksWithBlocking = (tasks, projects) => {
   });
 };
 
+/** Get only tasks that are ready to execute (not blocked, not completed) */
+export const getExecutableTasks = (tasks, projects) => {
+  const blockingMeta = computeProjectBlocking(tasks, projects);
+  return tasks.filter(task => {
+    if (isTaskComplete(task)) return false;
+    const meta = blockingMeta.get(task.id);
+    return !meta?.isBlocked;
+  });
+};
+
+/** Get tasks that are blocked (and not completed) */
+export const getBlockedTasks = (tasks, projects) => {
+  const blockingMeta = computeProjectBlocking(tasks, projects);
+  return tasks.filter(task => {
+    if (isTaskComplete(task)) return false;
+    const meta = blockingMeta.get(task.id);
+    return meta?.isBlocked;
+  });
+};
+
 /** Deterministic tie-break: sortOrder → priorityScore → title → id */
 export const compareTasksForExecution = (a, b) => {
   const orderA = Number(a.sortOrder ?? a.projectOrder);

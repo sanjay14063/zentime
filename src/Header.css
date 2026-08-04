@@ -1,69 +1,240 @@
 .app-header {
+  min-height: 52px;
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: center;
-  padding-bottom: 2rem;
+  padding: 0 var(--spacing-6);
+  background-color: var(--bg-color);
   border-bottom: 1px solid var(--border-color);
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  gap: var(--spacing-5);
 }
 
-.header-actions {
+.app-header__left {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: var(--spacing-3);
+  min-width: 0;
+  flex: 0 1 240px;
 }
 
-.logo {
-  font-size: 1.8rem;
-  font-weight: 600;
-  color: var(--text-color);
-  background: linear-gradient(90deg, var(--accent-color-blue), var(--accent-color-purple));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  transition: all var(--transition-speed);
+.app-header__cue {
+  padding: var(--spacing-1) var(--spacing-3);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
 }
 
-/* Dark Mode Switch */
-.switch {
+.app-header__cue--current {
+  background: var(--success-tint);
+  color: var(--success-color);
+}
+
+.app-header__cue--next {
+  background: var(--primary-tint);
+  color: var(--primary-color);
+}
+
+.app-header__search {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  max-width: 400px;
+  margin: 0 auto;
   position: relative;
-  display: inline-block;
-  width: 50px;
-  height: 28px;
 }
 
-.switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.slider {
+.app-header__search-icon {
   position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.app-header__search .input-search {
+  width: 100%;
+  height: var(--btn-height-sm);
+  font-size: var(--font-size-sm);
+  border-color: transparent;
+  background: var(--tertiary-bg);
+}
+
+.app-header__search .input-search:focus {
+  background: var(--secondary-bg);
+  border-color: var(--border-color);
+  box-shadow: none;
+}
+
+.app-header__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  flex-shrink: 0;
+}
+
+.app-header__profile-wrap {
+  position: relative;
+  margin-left: var(--spacing-1);
+}
+
+.app-header__avatar-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-full);
   cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: #ccc;
-  transition: var(--transition-speed);
-  border-radius: 28px;
+  transition: opacity var(--transition-fast), box-shadow var(--transition-fast);
+  border: none;
+  background: transparent;
+  overflow: hidden;
 }
 
-.slider:before {
-  position: absolute;
-  content: "";
-  height: 20px;
-  width: 20px;
-  left: 4px;
-  bottom: 4px;
-  background-color: white;
-  transition: var(--transition-speed);
+.app-header__avatar-btn:hover {
+  opacity: 0.85;
+}
+
+.app-header__avatar-btn--open {
+  box-shadow: 0 0 0 2px var(--primary-color);
+}
+
+.app-header__avatar-img {
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
+  object-fit: cover;
+  display: block;
 }
 
-input:checked + .slider {
-  background-color: var(--accent-color-purple);
+.app-header__avatar-fallback {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary-color);
+  color: #fff;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
 }
 
-input:checked + .slider:before {
-  transform: translateX(22px);
+/* Premium profile dropdown */
+.app-header__menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 260px;
+  padding: var(--spacing-2);
+  border-radius: var(--radius-xl);
+  background: var(--secondary-bg);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-lg);
+  z-index: 200;
+}
+
+.app-header__menu-profile {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  padding: var(--spacing-3) var(--spacing-3) var(--spacing-4);
+  margin-bottom: var(--spacing-1);
+}
+
+.app-header__menu-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  display: block;
+}
+
+.app-header__menu-avatar-fallback {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary-color);
+  color: #fff;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  flex-shrink: 0;
+}
+
+.app-header__menu-identity {
+  min-width: 0;
+  flex: 1;
+}
+
+.app-header__menu-name {
+  color: var(--text-color-dark);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: var(--line-height-tight);
+}
+
+.app-header__menu-email {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+.app-header__menu-divider {
+  height: 1px;
+  background: var(--border-color);
+  margin: var(--spacing-1) var(--spacing-2) var(--spacing-2);
+}
+
+.app-header__menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  width: 100%;
+  padding: var(--spacing-2) var(--spacing-3);
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-color);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-normal);
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--transition-fast);
+}
+
+.app-header__menu-item:hover {
+  background: var(--hover-bg);
+}
+
+.app-header__menu-item .icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.app-header__menu-item--danger {
+  color: var(--danger-color);
+}
+
+.app-header__menu-item--danger .icon {
+  color: var(--danger-color);
 }

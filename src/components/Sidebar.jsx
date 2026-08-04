@@ -1,17 +1,18 @@
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { 
-  HiHome, 
-  HiClock, 
-  HiCheckCircle, 
-  HiCalendar, 
-  HiChartBar, 
+import {
+  HiHome,
+  HiClock,
+  HiCheckCircle,
+  HiCalendar,
+  HiChartBar,
   HiCog,
   HiClipboardList,
   HiLightningBolt,
   HiSearch,
 } from 'react-icons/hi';
 import { motion } from 'framer-motion';
+import '../Sidebar.css';
 
 const Sidebar = () => {
   const location = useLocation();
@@ -20,7 +21,6 @@ const Sidebar = () => {
     { path: '/', icon: HiHome, label: 'Home' },
     { path: '/search', icon: HiSearch, label: 'Search' },
     { path: '/plan', icon: HiLightningBolt, label: "Today's Plan" },
-    { path: '/weekly', icon: HiCalendar, label: 'Weekly Plan' },
     { path: '/pomodoro', icon: HiClock, label: 'Pomodoro' },
     { path: '/tasks', icon: HiCheckCircle, label: 'Tasks' },
     { path: '/timetable', icon: HiCalendar, label: 'Timetable' },
@@ -32,157 +32,54 @@ const Sidebar = () => {
     { path: '/settings', icon: HiCog, label: 'Settings' },
   ];
 
+  const linkClass = ({ isActive }) =>
+    `sidebar__link${isActive ? ' sidebar__link--active' : ''}`;
+
   return (
     <motion.nav
-      initial={{ x: -20, opacity: 0 }}
+      initial={{ x: -12, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
-      transition={{ duration: 0.3 }}
+      transition={{ duration: 0.25 }}
       className="sidebar"
-      style={{
-        width: '240px',
-        minWidth: '240px',
-        height: '100vh',
-        backgroundColor: 'var(--secondary-bg)',
-        borderRight: '1px solid var(--border-color)',
-        display: 'flex',
-        flexDirection: 'column',
-        padding: 'var(--spacing-4)',
-        overflowY: 'auto',
-        overflowX: 'hidden',
-      }}
+      aria-label="Main navigation"
     >
-      {/* Logo */}
-      <div style={{
-        padding: 'var(--spacing-4) var(--spacing-3)',
-        marginBottom: 'var(--spacing-6)',
-        borderBottom: '1px solid var(--border-color)',
-      }}>
-        <h2 style={{
-          fontSize: '20px',
-          fontWeight: 600,
-          color: 'var(--text-color-dark)',
-          margin: 0,
-          letterSpacing: '-0.02em',
-        }}>
-          ZenTime
-        </h2>
+      <div className="sidebar__brand">
+        <h2 className="sidebar__logo">ZenTime</h2>
       </div>
 
-      {/* Main Navigation */}
-      <div style={{ flex: 1 }}>
-        <ul style={{
-          listStyle: 'none',
-          padding: 0,
-          margin: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--spacing-1)',
-        }}>
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = location.pathname === item.path;
-            
-            return (
-              <li key={item.path}>
-                <NavLink
-                  to={item.path}
-                  end={item.path === '/'}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 'var(--spacing-3)',
-                    padding: 'var(--spacing-2) var(--spacing-3)',
-                    borderRadius: 'var(--radius-md)',
-                    textDecoration: 'none',
-                    color: isActive ? 'var(--text-color-dark)' : 'var(--text-color-light)',
-                    backgroundColor: isActive ? 'var(--hover-bg)' : 'transparent',
-                    fontWeight: isActive ? 500 : 400,
-                    fontSize: '14px',
-                    transition: 'all var(--transition-fast)',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!isActive) {
-                      e.currentTarget.style.backgroundColor = 'var(--hover-bg)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!isActive) {
-                      e.currentTarget.style.backgroundColor = 'transparent';
-                    }
-                  }}
-                >
-                  <Icon style={{
-                    fontSize: '20px',
-                    flexShrink: 0,
-                  }} />
-                  <span>{item.label}</span>
-                </NavLink>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
+      <ul className="sidebar__nav">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <li key={item.path}>
+              <NavLink to={item.path} end={item.path === '/'} className={linkClass}>
+                <Icon className="icon icon-md sidebar__icon" aria-hidden="true" />
+                <span>{item.label}</span>
+              </NavLink>
+            </li>
+          );
+        })}
+      </ul>
 
-      {/* Divider */}
-      <hr style={{
-        border: 'none',
-        borderTop: '1px solid var(--border-color)',
-        margin: 'var(--spacing-4) 0',
-      }} />
+      <hr className="sidebar__divider" />
 
-      {/* Bottom Navigation */}
-      <div>
-        <ul style={{
-          listStyle: 'none',
-          padding: 0,
-          margin: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--spacing-1)',
-        }}>
-          {bottomItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = location.pathname === item.path;
-            
-            return (
-              <li key={item.path}>
-                <NavLink
-                  to={item.path}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 'var(--spacing-3)',
-                    padding: 'var(--spacing-2) var(--spacing-3)',
-                    borderRadius: 'var(--radius-md)',
-                    textDecoration: 'none',
-                    color: isActive ? 'var(--text-color-dark)' : 'var(--text-color-light)',
-                    backgroundColor: isActive ? 'var(--hover-bg)' : 'transparent',
-                    fontWeight: isActive ? 500 : 400,
-                    fontSize: '14px',
-                    transition: 'all var(--transition-fast)',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!isActive) {
-                      e.currentTarget.style.backgroundColor = 'var(--hover-bg)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!isActive) {
-                      e.currentTarget.style.backgroundColor = 'transparent';
-                    }
-                  }}
-                >
-                  <Icon style={{
-                    fontSize: '20px',
-                    flexShrink: 0,
-                  }} />
-                  <span>{item.label}</span>
-                </NavLink>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
+      <ul className="sidebar__bottom">
+        {bottomItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <li key={item.path}>
+              <NavLink
+                to={item.path}
+                className={linkClass}
+                aria-current={location.pathname === item.path ? 'page' : undefined}
+              >
+                <Icon className="icon icon-md sidebar__icon" aria-hidden="true" />
+                <span>{item.label}</span>
+              </NavLink>
+            </li>
+          );
+        })}
+      </ul>
     </motion.nav>
   );
 };

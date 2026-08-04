@@ -137,7 +137,7 @@ const reducer = (state, action) => {
         ...state,
         isRunning: true,
         currentSessionType: 'focus',
-        timeRemaining: state.settings.focusDuration,
+        timeRemaining: action.durationSeconds || state.settings.focusDuration,
         sessionStartedAt: Date.now(),
         lastCompletedSession: null,
       };
@@ -332,9 +332,9 @@ export const PomodoroProvider = ({ children }) => {
       playSound(SOUND_EVENTS.TIMER_START, soundOpts);
       dispatch({ type: 'START' });
     },
-    quickStartFocus: () => {
+    quickStartFocus: (durationSeconds) => {
       playSound(SOUND_EVENTS.TIMER_START, soundOpts);
-      dispatch({ type: 'QUICK_START_FOCUS' });
+      dispatch({ type: 'QUICK_START_FOCUS', durationSeconds });
     },
     pauseTimer: () => dispatch({ type: 'PAUSE' }),
     resetTimer: () => dispatch({ type: 'RESET' }),

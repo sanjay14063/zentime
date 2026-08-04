@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+} from 'firebase/auth';
 import {
   getFirestore,
   initializeFirestore,
@@ -23,6 +28,7 @@ const app = initializeApp(firebaseConfig);
 
 // Initialize Firebase Authentication and get a reference to the service
 export const auth = getAuth(app);
+export const authPersistenceReady = setPersistence(auth, browserLocalPersistence).catch(() => undefined);
 
 // Initialize Cloud Firestore and get a reference to the service
 export let db;
@@ -33,7 +39,7 @@ try {
       tabManager: persistentMultipleTabManager(),
     }),
   });
-} catch (error) {
+} catch {
   db = getFirestore(app);
 }
 
@@ -45,11 +51,11 @@ googleProvider.setCustomParameters({
   prompt: 'select_account'
 });
 
-export const createGoogleCalendarProvider = () => {
+export const createGoogleCalendarProvider = ({ forceConsent = false } = {}) => {
   const provider = new GoogleAuthProvider();
   provider.addScope('https://www.googleapis.com/auth/calendar.readonly');
   provider.setCustomParameters({
-    prompt: 'consent select_account',
+    prompt: forceConsent ? 'consent select_account' : 'select_account',
   });
   return provider;
 };

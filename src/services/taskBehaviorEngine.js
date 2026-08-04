@@ -562,6 +562,70 @@ export const sortTasksByBehavior = (tasks = []) => {
 
 export const getDayLabel = (date) => format(toDateOrNull(date) || new Date(), 'EEE');
 
+export const estimateTaskDuration = (task, allCompletedTasks = [], projects = new Map()) => {
+  // If user has already provided a duration, use that
+  if (task.estimatedDuration || task.estimated_duration) {
+    return {
+      duration: Number(task.estimatedDuration || task.estimated_duration),
+      isEstimate: false
+    };
+  }
+
+  // Heuristic 1: Use historical completion times for similar tasks
+  if (allCompletedTasks.length > 0) {
+    // First, check by project
+    const projectTasks = allCompletedTasks.filter(t => t.projectId === task.projectId);
+    // Then check by similar keywords in title
+    const taskTitleLower = task.title?.toLowerCase() || '';
+    const similarTasks = allCompletedTasks.filter(t => {
+      const tTitleLower = t.title?.toLowerCase() || '';
+      // Check if they share keywords
+      const keywords = ['read', 'review', 'revise', 'study', 'homework', 'project', 'email', 'meeting', 'workout', 'gym', 'research', 'write'];
+      const hasMatchingKeyword = keywords.some(kw => 
+        (taskTitleLower.includes(kw) && tTitleLower.includes(kw))
+      );
+      return hasMatchingKeyword || t.projectId === task.projectId;
+    });
+    
+    if (similarTasks.length > 0) {
+      const total = similarTasks.reduce((sum, t) => {
+        return sum + Number(t.averageActualDuration || t.estimatedDuration || 60);
+      }, 0);
+      const avg = Math.round(total / similarTasks.length);
+      return {
+        duration: clamp(avg, 5, 600),
+        isEstimate: true
+      };
+    }
+  }
+
+  // Heuristic 2: Use keyword-based estimation
+  const titleLower = task.title?.toLowerCase() || '';
+  const keywordDurations = [
+    { keywords: ['meeting'], duration: 30 },
+    { keywords: ['email'], duration: 15 },
+    { keywords: ['read', 'review', 'revise', 'study', 'homework'], duration: 45 },
+    { keywords: ['workout', 'gym'], duration: 60 },
+    { keywords: ['research', 'project'], duration: 90 },
+    { keywords: ['write'], duration: 60 }
+  ];
+
+  for (const { keywords, duration } of keywordDurations) {
+    if (keywords.some(kw => titleLower.includes(kw))) {
+      return {
+        duration,
+        isEstimate: true
+      };
+    }
+  }
+
+  // Default estimate
+  return {
+    duration: 30,
+    isEstimate: true
+  };
+};
+
 export const getTaskWindowKey = (task) => {
   const parsed = toDateOrNull(task.start_time || task.startTime || task.scheduled_start_at);
   if (!parsed) return null;

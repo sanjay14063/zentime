@@ -1,60 +1,89 @@
 .sidebar {
-  display: flex;
-  flex-direction: column;
-  width: 240px;
+  width: 180px;
+  min-width: 180px;
+  height: 100vh;
   background-color: var(--secondary-bg);
   border-right: 1px solid var(--border-color);
-  padding: 1.5rem;
-  transition: background-color var(--transition-speed);
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-4);
+  overflow-y: auto;
+  overflow-x: hidden;
   flex-shrink: 0;
 }
 
-.sidebar-logo h2 {
-  font-size: 1.8rem;
-  font-weight: 600;
-  margin: 0 0 2rem 0;
-  background: linear-gradient(90deg, var(--accent-color-blue), var(--accent-color-purple));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+.sidebar__brand {
+  padding: var(--spacing-3) var(--spacing-2);
+  margin-bottom: var(--spacing-5);
 }
 
-.sidebar ul {
+.sidebar__logo {
+  margin: 0;
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-color-dark);
+  letter-spacing: var(--letter-spacing-tight);
+}
+
+.sidebar__nav {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
   list-style: none;
   padding: 0;
   margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
 }
 
-.sidebar ul li a {
+.sidebar__link {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  padding: 0.8rem 1rem;
-  border-radius: 10px;
-  color: var(--text-color);
+  gap: var(--spacing-3);
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-md);
   text-decoration: none;
-  font-weight: 500;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  color: var(--text-color-light);
+  font-weight: var(--font-weight-normal);
+  font-size: var(--font-size-sm);
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 
-.sidebar ul li a:hover {
-  background-color: var(--primary-bg);
+.sidebar__link:hover {
+  background: var(--hover-bg);
+  color: var(--text-color);
 }
 
-.sidebar ul li a.active {
-  background-color: var(--accent-color-blue);
-  color: white;
+.sidebar__link--active {
+  background: var(--hover-bg);
+  color: var(--text-color-dark);
+  font-weight: var(--font-weight-medium);
 }
 
-.sidebar ul li a svg {
-  font-size: 1.2rem;
+.sidebar__link--active .sidebar__icon {
+  color: var(--primary-color);
 }
-/* Add this to the end of Sidebar.css */
-.sidebar-divider {
+
+.sidebar__icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: color var(--transition-fast);
+}
+
+.sidebar__link:hover .sidebar__icon {
+  color: var(--text-color-light);
+}
+
+.sidebar__divider {
   border: none;
-  height: 1px;
-  background-color: var(--border-color);
-  margin: 1rem 0;
+  border-top: 1px solid var(--border-color);
+  margin: var(--spacing-4) 0;
+}
+
+.sidebar__bottom {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  list-style: none;
+  padding: 0;
+  margin: 0;
 }

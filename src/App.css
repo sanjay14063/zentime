@@ -18,20 +18,15 @@
 main {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
   overflow-x: hidden;
-  padding: var(--spacing-6);
+  padding: 0;
   background-color: var(--bg-color);
 }
 
-/* Default: each routed view scrolls; views may set overflow:hidden for nested scroll. */
+/* Route views grow naturally; main is the single scroll container */
 main > * {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  min-height: min-content;
 }
 
 /* View Container - Full Height */

@@ -1,62 +1,48 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { usePriorityEngine } from '../hooks/usePriorityEngine';
+import { getNextBestTask } from '../services/priorityEngine';
+import { startTask } from '../services/executionEngine';
 import { getCurrentEnergy, getAdaptivePomodoroLength } from '../services/energyAwareness';
 import { db, auth } from '../firebase/config';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { collection, doc, query, updateDoc, where, onSnapshot } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import Pomodoro from '../components/Pomodoro';
 import { usePomodoro } from '../contexts/PomodoroContext';
-import { HiLightningBolt, HiCheckCircle, HiArrowRight, HiClock } from 'react-icons/hi';
+import { HiArrowRight } from 'react-icons/hi';
+import { useAppState } from '../state/appState';
+import { buildTaskBehaviorUpdate } from '../services/taskBehaviorEngine';
+import { useToast } from '../contexts/ToastContext';
+import './PomodoroView.css';
+
+const SWITCH_COOLDOWN_MS = 10 * 60 * 1000;
 
 const PomodoroView = () => {
-  const {
-    isRunning,
-    currentSessionType,
-    timeRemaining,
-    sessionCount,
-    settings,
-    setSettings,
-  } = usePomodoro();
+  const { isRunning, currentSessionType, settings, setSettings } = usePomodoro();
+  const { state, dispatch } = useAppState();
+  const { show: showToast } = useToast();
 
   const [currentUser, setCurrentUser] = useState(null);
   const [energyCheckIns, setEnergyCheckIns] = useState([]);
   const [selectedTask, setSelectedTask] = useState(null);
+  const [switchCooldowns, setSwitchCooldowns] = useState({});
 
   const currentEnergy = getCurrentEnergy(energyCheckIns);
+  const { nextTask, tasks, recentSessions, context } = usePriorityEngine({ currentEnergy });
 
-  const { nextTask, tasks, recentSessions } = usePriorityEngine({
-    currentEnergy,
-  });
+  useEffect(() => onAuthStateChanged(auth, setCurrentUser), []);
 
   useEffect(() => {
-    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
+    if (!currentUser) return undefined;
+    const q = query(collection(db, 'energy_checkins'), where('userId', '==', currentUser.uid));
+    return onSnapshot(q, (snapshot) => {
+      setEnergyCheckIns(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
+        .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)));
     });
-    return () => unsubscribeAuth();
-  }, []);
-
-  useEffect(() => {
-    if (currentUser) {
-      const checkInsRef = collection(db, 'energy_checkins');
-      const q = query(checkInsRef, where('userId', '==', currentUser.uid));
-
-      const unsubscribe = onSnapshot(q, (snapshot) => {
-        const fetched = snapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        })).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-        setEnergyCheckIns(fetched);
-      });
-
-      return () => unsubscribe();
-    }
   }, [currentUser]);
 
   useEffect(() => {
-    if (nextTask && !selectedTask) {
-      setSelectedTask(nextTask.task);
-    }
+    if (nextTask && !selectedTask) setSelectedTask(nextTask.task);
   }, [nextTask, selectedTask]);
 
   const adaptiveLength = useMemo(() => {
@@ -73,20 +59,11 @@ const PomodoroView = () => {
     autoStartBreaks: settings.autoStartBreaks,
     autoStartPomodoros: settings.autoStartPomodoros,
     soundEnabled: settings.soundEnabled,
-  }), [
-    adaptiveLength,
-    settings.shortBreakDuration,
-    settings.longBreakDuration,
-    settings.longBreakInterval,
-    settings.autoStartBreaks,
-    settings.autoStartPomodoros,
-    settings.soundEnabled,
-  ]);
+  }), [adaptiveLength, settings]);
 
   useEffect(() => {
     if (!selectedTask) return;
-
-    const shouldSyncDuration = !isRunning || currentSessionType === 'focus';
+    const shouldSync = !isRunning || currentSessionType === 'focus';
     setSettings({
       focusDuration: adaptiveLength * 60,
       shortBreakDuration: settings.shortBreakDuration,
@@ -95,260 +72,86 @@ const PomodoroView = () => {
       autoStartBreaks: settings.autoStartBreaks,
       autoStartPomodoros: settings.autoStartPomodoros,
       soundEnabled: settings.soundEnabled,
-    }, { syncTimeRemaining: shouldSyncDuration && !isRunning });
-  }, [adaptiveLength, selectedTask, isRunning, currentSessionType, setSettings, settings.shortBreakDuration, settings.longBreakDuration, settings.longBreakInterval, settings.autoStartBreaks, settings.autoStartPomodoros, settings.soundEnabled]);
+    }, { syncTimeRemaining: shouldSync && !isRunning });
+  }, [adaptiveLength, selectedTask, isRunning, currentSessionType, setSettings, settings]);
 
-  const completedToday = recentSessions?.filter(s => {
-    const sessionDate = new Date(s.createdAt);
-    const today = new Date();
-    return sessionDate.toDateString() === today.toDateString();
-  }).length || 0;
+  const switchCandidate = useMemo(() => {
+    const now = Date.now();
+    const activeTaskId = state.currentTaskId || selectedTask?.id;
+    const pool = tasks.filter((t) =>
+      t.id && t.id !== activeTaskId && !t.completed && t.status !== 'completed' && !t.isBlocked
+      && Number(switchCooldowns[t.id] || 0) <= now
+    );
+    return getNextBestTask(pool.length ? pool : tasks.filter((t) => t.id !== activeTaskId && !t.completed), context);
+  }, [tasks, selectedTask?.id, state.currentTaskId, switchCooldowns, context]);
 
-  const taskRecentSessions = recentSessions?.filter(s => selectedTask && s.taskId === selectedTask.id) || [];
+  const handleSwitchTask = async () => {
+    const candidate = switchCandidate;
+    if (!candidate?.task || candidate.blocked) return;
+    const switchedAway = state.currentTaskId || selectedTask?.id;
+    if (switchedAway && switchedAway !== candidate.task.id) {
+      setSwitchCooldowns((c) => ({ ...c, [switchedAway]: Date.now() + SWITCH_COOLDOWN_MS }));
+    }
+    setSelectedTask(candidate.task);
+    const engineState = startTask(candidate.task.id);
+    dispatch({ type: 'SET_EXECUTION_STATE', payload: engineState });
+    showToast(`Now focusing on ${candidate.task.title}`, { soundEvent: 'timer_start', duration: 1800 });
+    try {
+      await updateDoc(doc(db, 'tasks', candidate.task.id), buildTaskBehaviorUpdate(candidate.task, 'start'));
+    } catch (error) {
+      console.error('Error switching task:', error);
+    }
+  };
 
   return (
     <motion.div
+      className="pomodoro-page page-shell"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.3 }}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        minHeight: '100%',
-        backgroundColor: 'var(--bg-color)',
-        padding: 'var(--spacing-6)',
-      }}
     >
-      <div style={{
-        marginBottom: 'var(--spacing-6)',
-        paddingBottom: 'var(--spacing-4)',
-        borderBottom: '1px solid var(--border-color)',
-      }}>
-        <h1 style={{
-          fontSize: '32px',
-          fontWeight: 700,
-          color: 'var(--text-color-dark)',
-          margin: '0 0 var(--spacing-2) 0',
-          letterSpacing: '-0.03em',
-        }}>
-          Pomodoro Timer
-        </h1>
-        <p style={{
-          fontSize: '15px',
-          color: 'var(--text-color-light)',
-          margin: 0,
-        }}>
-          Shared timer state, instant start, route-safe persistence
-        </p>
-      </div>
+      <header className="pomodoro-page__header">
+        <h1 className="pomodoro-page__title">Focus</h1>
+      </header>
 
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: '1fr 1fr',
-        gap: 'var(--spacing-6)',
-        flex: 1,
-      }}>
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}>
+      <div className="pomodoro-page__layout">
+        <div className="pomodoro-page__timer">
           <Pomodoro
             settings={pomodoroSettings}
+            currentTaskTitle={selectedTask?.title}
           />
         </div>
 
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--spacing-4)',
-        }}>
-          <motion.div
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            style={{
-              padding: 'var(--spacing-4)',
-              backgroundColor: 'var(--secondary-bg)',
-              borderRadius: 'var(--radius-lg)',
-              border: '1px solid var(--border-color)',
-            }}
-          >
-            <h3 style={{
-              fontSize: '16px',
-              fontWeight: 600,
-              color: 'var(--text-color-dark)',
-              margin: '0 0 var(--spacing-3) 0',
-            }}>
-              Timer State
-            </h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-2)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-color-light)' }}>Running</span>
-                <strong style={{ color: isRunning ? '#10b981' : 'var(--text-color-dark)' }}>
-                  {isRunning ? 'Yes' : 'No'}
-                </strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-color-light)' }}>Session</span>
-                <strong style={{ color: 'var(--text-color-dark)', textTransform: 'capitalize' }}>
-                  {currentSessionType}
-                </strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-color-light)' }}>Time remaining</span>
-                <strong style={{ color: 'var(--primary-color)' }}>
-                  {Math.floor(timeRemaining / 60).toString().padStart(2, '0')}:{String(timeRemaining % 60).padStart(2, '0')}
-                </strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-color-light)' }}>Completed today</span>
-                <strong style={{ color: 'var(--text-color-dark)' }}>{completedToday}</strong>
-              </div>
-            </div>
-          </motion.div>
-
-          {selectedTask && (
-            <motion.div
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: 0.1 }}
-              style={{
-                padding: 'var(--spacing-4)',
-                backgroundColor: 'var(--secondary-bg)',
-                borderRadius: 'var(--radius-lg)',
-                border: '1px solid var(--border-color)',
-              }}
-            >
-              <h3 style={{
-                fontSize: '16px',
-                fontWeight: 600,
-                color: 'var(--text-color-dark)',
-                margin: '0 0 var(--spacing-3) 0',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 'var(--spacing-2)',
-              }}>
-                <HiLightningBolt style={{ color: 'var(--primary-color)' }} />
-                Current Task
-              </h3>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-2)' }}>
-                <div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-color-light)' }}>Title</div>
-                  <div style={{ fontSize: '14px', color: 'var(--text-color-dark)', fontWeight: 500 }}>
-                    {selectedTask.title}
-                  </div>
-                </div>
-
-                {selectedTask.outcome && (
-                  <div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-color-light)' }}>Target Outcome</div>
-                    <div style={{ fontSize: '14px', color: 'var(--text-color-dark)' }}>
-                      {selectedTask.outcome}
-                    </div>
-                  </div>
-                )}
-
-                <div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-color-light)' }}>Adaptive Length</div>
-                  <div style={{ fontSize: '14px', color: 'var(--text-color-dark)' }}>
-                    {adaptiveLength} minutes
-                  </div>
-                </div>
-
-                {nextTask && (
-                  <div style={{ fontSize: '13px', color: 'var(--text-color-light)', fontStyle: 'italic' }}>
-                    Why now: {nextTask.explanation}
-                  </div>
+        {selectedTask && (
+          <aside className="pomodoro-page__task">
+            <div className="pomodoro-task-card">
+              <span className="pomodoro-task-card__label">Current task</span>
+              <h2 className="pomodoro-task-card__title">{selectedTask.title}</h2>
+              {selectedTask.outcome && (
+                <p className="pomodoro-task-card__outcome">{selectedTask.outcome}</p>
+              )}
+              <div className="pomodoro-task-card__meta">
+                {adaptiveLength} min session
+                {isRunning && currentSessionType === 'focus' && (
+                  <span className="badge badge--primary">Active</span>
                 )}
               </div>
-            </motion.div>
-          )}
-
-          <motion.div
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: 0.2 }}
-            style={{
-              padding: 'var(--spacing-4)',
-              backgroundColor: 'var(--secondary-bg)',
-              borderRadius: 'var(--radius-lg)',
-              border: '1px solid var(--border-color)',
-            }}
-          >
-            <h3 style={{
-              fontSize: '16px',
-              fontWeight: 600,
-              color: 'var(--text-color-dark)',
-              margin: '0 0 var(--spacing-3) 0',
-            }}>
-              Quick Actions
-            </h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-2)' }}>
-              <button
-                onClick={() => {
-                  if (nextTask) {
-                    setSelectedTask(nextTask.task);
-                  }
-                }}
-                style={{
-                  padding: 'var(--spacing-2) var(--spacing-3)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: 'var(--bg-color)',
-                  color: 'var(--text-color)',
-                  fontSize: '14px',
-                  fontWeight: 500,
-                  cursor: 'pointer',
-                  transition: 'all var(--transition-fast)',
-                  textAlign: 'left',
-                }}
-              >
-                Switch to Next Task
-              </button>
+              {nextTask?.explanation && (
+                <p className="pomodoro-task-card__why">{nextTask.explanation}</p>
+              )}
+              {switchCandidate?.task && (
+                <button
+                  className="btn btn-ghost btn-sm pomodoro-task-card__switch"
+                  onClick={handleSwitchTask}
+                  type="button"
+                >
+                  <HiArrowRight className="icon icon-sm" />
+                  Switch task
+                </button>
+              )}
             </div>
-          </motion.div>
-        </div>
-      </div>
-
-      <div style={{
-        marginTop: 'var(--spacing-4)',
-        display: 'flex',
-        gap: 'var(--spacing-4)',
-        alignItems: 'center',
-      }}>
-        <div style={{
-          fontSize: '13px',
-          color: 'var(--text-color-light)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 'var(--spacing-2)',
-        }}>
-          <HiCheckCircle />
-          Sessions completed today: {completedToday}
-        </div>
-        <div style={{
-          fontSize: '13px',
-          color: 'var(--text-color-light)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 'var(--spacing-2)',
-        }}>
-          <HiClock />
-          Task history: {taskRecentSessions.length} recent session(s)
-        </div>
-        <div style={{
-          marginLeft: 'auto',
-          fontSize: '13px',
-          color: 'var(--text-color-light)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 'var(--spacing-2)',
-        }}>
-          <HiArrowRight />
-          Timer persists across routes
-        </div>
+          </aside>
+        )}
       </div>
     </motion.div>
   );

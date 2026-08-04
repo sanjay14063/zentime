@@ -14,6 +14,15 @@ export const safeScore = (value, fallback = 0) => {
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
+export const getPriorityLabel = (scoreOrPriority) => {
+  const score = safeScore(scoreOrPriority, 0);
+  if (score >= 85) return 'Critical';
+  if (score >= 68) return 'High';
+  if (score >= 45) return 'Medium';
+  if (score >= 25) return 'Low';
+  return 'Background';
+};
+
 const safeDate = (value) => {
   if (!value) return null;
   const d = value instanceof Date ? value : new Date(value);
@@ -238,21 +247,26 @@ const generateExplanation = (topFactor, task, context, blockInfo) => {
       return `Due in ${daysUntil} day${daysUntil > 1 ? 's' : ''}`;
     }
     case 'importance':
-      return `Importance ${safeScore(task.priority ?? task.personalImportance, 3)}/5`;
+      return `${getPriorityLabel(safeScore(task.priority ?? task.personalImportance, 3) * 20)} priority`;
     case 'project':
       return task.projectId ? 'Active project momentum' : 'Standalone task';
     case 'postponement':
       return task.postponedCount > 0
         ? `Postponed ${task.postponedCount}×`
-        : 'Consistent follow-through';
+        : 'Quick momentum win';
     case 'effort-time':
-      return 'Time pressure vs effort';
+      if (safeScore(task.estimatedDuration ?? task.estimated_duration, 60) <= 30) {
+        return 'Quick momentum win';
+      }
+      return 'Fits available effort';
     case 'energy':
-      return `Fits ${context.currentEnergy || 'medium'} energy`;
+      return context.currentEnergy === 'low'
+        ? 'Good low-energy task'
+        : `Fits ${context.currentEnergy || 'medium'} focus`;
     case 'strategic-unlock':
       return blockInfo?.unlocksCount > 0
-        ? `Unlocks ${blockInfo.unlocksCount} later step${blockInfo.unlocksCount > 1 ? 's' : ''}`
-        : 'Strategic sequencing';
+        ? `Blocks ${blockInfo.unlocksCount} later task${blockInfo.unlocksCount > 1 ? 's' : ''}`
+        : 'Keeps project moving';
     case 'executability':
       return 'Ready to execute now';
     default:

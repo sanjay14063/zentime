@@ -14,6 +14,7 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { usePriorityEngine } from '../hooks/usePriorityEngine';
+import { getPriorityLabel } from '../services/priorityEngine';
 import { getCurrentEnergy } from '../services/energyAwareness';
 import { db, auth } from '../firebase/config';
 import { collection, query, where, onSnapshot, doc, updateDoc } from 'firebase/firestore';
@@ -24,10 +25,12 @@ import TaskStartModal from './TaskStartModal';
 import { buildTaskBehaviorUpdate, saveActionCue } from '../services/taskBehaviorEngine';
 import { ZENTIME_EVENTS } from '../keyboard/shortcuts';
 import { useAppState } from '../state/appState';
-import { startTask } from '../services/executionEngine';
+import { completeTask, skipTask, startTask } from '../services/executionEngine';
+import { useToast } from '../contexts/ToastContext';
 
 const DecisionButton = () => {
   const { dispatch } = useAppState();
+  const { show: showToast } = useToast();
   const navigate = useNavigate();
   const [currentUser, setCurrentUser] = useState(null);
   const [energyCheckIns, setEnergyCheckIns] = useState([]);
@@ -93,6 +96,7 @@ const DecisionButton = () => {
     setPendingTask(null);
     setActiveTask(task);
     setShowFocusMode(true);
+    showToast(`Focus started: ${task.title}`, { soundEvent: 'timer_start', duration: 1800 });
     try {
       await updateDoc(doc(db, 'tasks', task.id), buildTaskBehaviorUpdate(task, 'start'));
     } catch (error) {
@@ -304,14 +308,14 @@ const DecisionButton = () => {
                         fontSize: '13px',
                         color: 'var(--text-color-light)',
                       }}>
-                        Priority Score
+                        Priority
                       </span>
                       <span style={{
                         fontSize: '16px',
                         fontWeight: 600,
                         color: 'var(--primary-color)',
                       }}>
-                        {nextTask.priorityScore.toFixed(0)}/100
+                        {getPriorityLabel(nextTask.priorityScore)}
                       </span>
                     </div>
                     <div style={{
@@ -428,7 +432,20 @@ const DecisionButton = () => {
             setShowFocusMode(false);
             setActiveTask(null);
           }}
-          onComplete={() => {
+          onComplete={(completedTask) => {
+            const task = completedTask || activeTask || nextTask?.task;
+            const completed = task?.sessionOutcome !== 'partial';
+            if (task?.id) {
+              dispatch({ type: 'SET_EXECUTION_STATE', payload: completed ? completeTask(task.id) : skipTask(task.id) });
+              updateDoc(doc(db, 'tasks', task.id), {
+                ...buildTaskBehaviorUpdate(task, completed ? 'complete' : 'delay', completed ? {} : { delayMinutes: 15 }),
+                completed,
+                status: completed ? 'completed' : 'pending',
+                completedAt: completed ? new Date().toISOString() : null,
+                updatedAt: new Date().toISOString(),
+              }).catch((error) => console.error('Error completing task:', error));
+              showToast(completed ? 'Task complete. Momentum building.' : 'Progress saved.', { duration: 2200 });
+            }
             setShowFocusMode(false);
             setActiveTask(null);
           }}

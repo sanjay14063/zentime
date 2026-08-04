@@ -1,212 +1,226 @@
 .pomodoro-container {
-  background-color: var(--secondary-bg);
-  padding: var(--spacing-6);
-  border-radius: var(--radius-xl);
-  border: 1px solid var(--border-color);
-  box-shadow: var(--shadow-sm);
+  background: transparent;
+  padding: var(--spacing-10) var(--spacing-6);
   text-align: center;
-  transition: background-color var(--transition-base), box-shadow var(--transition-base), border-color var(--transition-base);
-  max-width: 400px;
+  max-width: 480px;
   margin: 0 auto;
+  width: 100%;
+}
+
+.pomodoro-container--focus .timer-display {
+  color: var(--text-color-dark);
+}
+
+.pomodoro-container--break .timer-display {
+  color: var(--success-color);
 }
 
 .mode-indicator {
   display: flex;
-  justify-content: space-between;
+  justify-content: center;
   align-items: center;
-  margin-bottom: var(--spacing-5);
-  padding: var(--spacing-3) var(--spacing-4);
-  background: var(--tertiary-bg);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-color);
+  gap: var(--spacing-3);
+  margin-bottom: var(--spacing-8);
 }
 
 .mode-badge {
-  padding: 0.5rem 1rem;
-  border-radius: 8px;
-  font-weight: 600;
-  font-size: 0.9rem;
+  padding: var(--spacing-1) var(--spacing-3);
+  border-radius: var(--radius-full);
+  font-weight: var(--font-weight-medium);
+  font-size: var(--font-size-xs);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 
-.mode-badge.work,
 .mode-badge.focus {
-  background: var(--primary-gradient);
-  color: white;
+  background: var(--primary-tint);
+  color: var(--primary-color);
 }
 
 .mode-badge.shortBreak {
-  background: var(--success-color);
-  color: white;
+  background: var(--success-tint);
+  color: var(--success-color);
 }
 
 .mode-badge.longBreak {
-  background: var(--warning-color);
-  color: white;
+  background: var(--warning-tint);
+  color: var(--warning-color);
 }
 
 .completed-count {
-  font-weight: 700;
-  color: var(--accent-color-purple);
-  font-size: 1.1rem;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .timer-display {
-  font-size: 4rem;
-  font-weight: 600;
+  font-size: 3.75rem;
+  font-weight: var(--font-weight-light);
   color: var(--text-color-dark);
-  margin-bottom: 1.5rem;
-  transition: color var(--transition-base);
-  font-family: 'DM Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  margin-bottom: 0;
+  transition: color var(--transition-slow);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.progress-ring-wrap {
+  position: relative;
+  width: 280px;
+  height: 280px;
+  margin: 0 auto var(--spacing-8);
+}
+
+.progress-ring {
+  transform: rotate(-90deg);
+}
+
+.progress-ring__track {
+  fill: none;
+  stroke: var(--tertiary-bg);
+  stroke-width: 3;
+}
+
+.progress-ring__fill {
+  fill: none;
+  stroke: var(--primary-color);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.5s ease;
 }
 
 .progress-bar {
   width: 100%;
-  height: 8px;
-  background-color: var(--tertiary-bg);
-  border-radius: 4px;
-  margin-bottom: 2rem;
+  max-width: 320px;
+  height: 3px;
+  background: var(--tertiary-bg);
+  border-radius: var(--radius-full);
+  margin: 0 auto var(--spacing-8);
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent-color-blue), var(--accent-color-purple));
-  border-radius: 4px;
-  transition: width 0.3s ease;
+  background: var(--primary-color);
+  border-radius: var(--radius-full);
+  transition: width 0.5s ease;
 }
 
 .controls {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--spacing-3);
   justify-content: center;
-  margin-bottom: 2rem;
+  margin-bottom: var(--spacing-6);
   flex-wrap: wrap;
 }
 
 .control-btn {
-  background: var(--button-secondary-bg);
+  background: transparent;
   border: 1px solid var(--border-color);
-  color: white;
   color: var(--text-color);
-  padding: 0.8rem 1.2rem;
-  border-radius: var(--radius-lg);
-  font-size: 0.9rem;
+  padding: var(--spacing-2) var(--spacing-5);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-sm);
   cursor: pointer;
-  transition: all var(--transition-fast);
-  font-weight: 500;
-  min-width: 80px;
+  transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+  font-weight: var(--font-weight-medium);
+  min-width: 88px;
 }
 
-.control-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-sm);
+.control-btn:hover:not(:disabled) {
+  background: var(--hover-bg);
   border-color: var(--border-hover);
+}
+
+.control-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.control-btn.start,
+.control-btn.pause {
+  background: var(--primary-color);
+  border-color: transparent;
+  color: #fff;
+  min-width: 120px;
+  padding: var(--spacing-3) var(--spacing-6);
+  font-size: var(--font-size-base);
+}
+
+.control-btn.start:hover,
+.control-btn.pause:hover {
+  background: var(--primary-hover);
 }
 
 .control-btn.pause {
-  background: rgba(249, 115, 22, 0.2);
-  color: #ffd7bf;
+  background: var(--warning-color);
 }
 
-.control-btn.pause:hover {
-  box-shadow: var(--shadow-sm);
-}
-
-.control-btn.reset {
-  background: rgba(148, 163, 184, 0.2);
-  color: var(--text-color-light);
-}
-
-.control-btn.reset:hover {
-  box-shadow: 0 4px 12px rgba(108, 117, 125, 0.3);
-}
-
+.control-btn.reset,
 .control-btn.skip {
-  background: var(--tertiary-bg);
-  color: var(--text-color);
-  border-color: var(--border-color);
-}
-
-.control-btn.skip:hover {
-  background: var(--hover-bg);
-  border-color: var(--border-hover);
-  color: var(--text-color-dark);
-}
-
-body.light-mode .control-btn.skip {
-  background: rgba(15, 23, 42, 0.06);
-  color: #475569;
-  border-color: rgba(71, 85, 105, 0.25);
-}
-
-body.light-mode .control-btn.skip:hover {
-  background: rgba(15, 23, 42, 0.1);
-  color: #0f172a;
-}
-
-body.light-mode .control-btn.pause {
-  background: rgba(249, 115, 22, 0.12);
-  color: #c2410c;
+  border-color: transparent;
+  color: var(--text-muted);
+  min-width: auto;
+  padding: var(--spacing-2) var(--spacing-3);
 }
 
 .timer-info {
-  background: var(--tertiary-bg);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-color);
-  padding: 1rem;
-  text-align: left;
-}
-
-.info-item {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.5rem;
+  justify-content: center;
+  gap: var(--spacing-6);
 }
 
-.info-item:last-child {
+.timer-info__item {
+  display: flex;
+  gap: var(--spacing-1);
+}
+
+.pomodoro-container--compact {
+  padding: var(--spacing-2) 0;
+  max-width: 100%;
+}
+
+.pomodoro-container--compact .mode-indicator {
+  margin-bottom: var(--spacing-3);
+}
+
+.pomodoro-container--compact .progress-ring-wrap {
+  width: 160px;
+  height: 160px;
+  margin-bottom: var(--spacing-3);
+}
+
+.pomodoro-container--compact .timer-display {
+  font-size: 2rem;
   margin-bottom: 0;
 }
 
-.info-label {
-  font-weight: 500;
-  color: var(--text-color);
-  opacity: 0.7;
-  font-size: 0.9rem;
+.pomodoro-container--compact .controls {
+  margin-bottom: var(--spacing-3);
+  gap: var(--spacing-2);
 }
 
-.info-value {
-  font-weight: 600;
-  color: var(--text-color-dark);
-  font-size: 0.9rem;
+.pomodoro-container--compact .control-btn.start,
+.pomodoro-container--compact .control-btn.pause {
+  min-width: 96px;
+  padding: var(--spacing-2) var(--spacing-4);
+  font-size: var(--font-size-sm);
 }
 
-/* Responsive adjustments */
+.pomodoro-container--compact .timer-info {
+  font-size: 10px;
+  gap: var(--spacing-4);
+}
+
 @media (max-width: 480px) {
-  .pomodoro-container {
-    padding: 1.5rem;
+  .progress-ring-wrap {
+    width: 220px;
+    height: 220px;
   }
-  
-  .timer-display {
+
+  .pomodoro-container:not(.pomodoro-container--compact) .timer-display {
     font-size: 3rem;
-  }
-  
-  .controls {
-    flex-direction: column;
-    align-items: center;
-  }
-  
-  .control-btn {
-    width: 100%;
-    max-width: 200px;
-  }
-  
-  .mode-indicator {
-    flex-direction: column;
-    gap: 0.5rem;
   }
 }

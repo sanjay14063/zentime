@@ -4,78 +4,48 @@ import { db, auth } from '../firebase/config';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { buildPomodoroAnalytics } from '../services/pomodoroAnalytics';
+import {
+  calculateMomentumScore,
+  loadPreviousMomentumScore,
+  saveMomentumScore,
+} from '../services/taskBehaviorEngine';
+import './StatsView.css';
 
-const StatCard = ({ label, value, note }) => (
-  <div
-    style={{
-      padding: 'var(--spacing-4)',
-      borderRadius: 'var(--radius-md)',
-      backgroundColor: 'var(--secondary-bg)',
-      borderBottom: '1px solid var(--border-color)',
-    }}
-  >
-    <div style={{ fontSize: '11px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-color-light)' }}>
-      {label}
-    </div>
-    <div style={{ fontSize: '28px', fontWeight: 700, color: 'var(--text-color-dark)', marginTop: 'var(--spacing-2)' }}>
-      {value}
-    </div>
-    {note && (
-      <div style={{ fontSize: '12px', color: 'var(--text-color-light)', marginTop: 'var(--spacing-1)' }}>{note}</div>
-    )}
-  </div>
-);
+const computeStreak = (sessions) => {
+  const focusDays = new Set(
+    sessions
+      .filter((s) => s.completed !== false && !s.skipped && (s.sessionType || 'focus') === 'focus')
+      .map((s) => {
+        const d = s.createdAt?.toDate?.() || new Date(s.createdAt);
+        return d.toISOString().slice(0, 10);
+      })
+  );
+  let streak = 0;
+  const today = new Date();
+  for (let i = 0; i < 365; i++) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    if (focusDays.has(key)) streak += 1;
+    else if (i > 0) break;
+  }
+  return streak;
+};
 
-const BarChart = ({ data, maxValue, barColor = 'var(--primary-color)' }) => (
-  <div style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--spacing-2)', height: 120, marginTop: 'var(--spacing-3)' }}>
-    {data.map((item) => (
-      <div key={item.label} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
-        <div
-          style={{
-            width: '100%',
-            maxWidth: 40,
-            height: `${Math.max(4, (item.count / maxValue) * 100)}%`,
-            minHeight: item.count > 0 ? 8 : 4,
-            borderRadius: '4px 4px 0 0',
-            background: item.count > 0 ? barColor : 'var(--tertiary-bg)',
-            transition: 'height 0.3s ease',
-          }}
-          title={`${item.count}`}
-        />
-        <span style={{ fontSize: '10px', color: 'var(--text-color-light)' }}>{item.label}</span>
-      </div>
-    ))}
-  </div>
-);
-
-const Heatmap = ({ buckets, maxValue }) => (
-  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: 4, marginTop: 'var(--spacing-3)' }}>
-    {buckets.filter((b) => b.hour >= 6 && b.hour <= 22).map((b) => {
-      const intensity = b.count / maxValue;
-      return (
-        <div
-          key={b.hour}
-          title={`${b.hour}:00 — ${b.count} sessions`}
-          style={{
-            aspectRatio: '1',
-            borderRadius: 4,
-            background: b.count === 0
-              ? 'var(--tertiary-bg)'
-              : `rgba(124, 58, 237, ${0.15 + intensity * 0.75})`,
-            border: '1px solid var(--border-color)',
-            fontSize: 9,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: 'var(--text-color-light)',
-          }}
-        >
-          {b.hour}
-        </div>
-      );
-    })}
-  </div>
-);
+const computeProjectTime = (sessions, tasks) => {
+  const taskProject = new Map(tasks.map((t) => [t.id, t.projectId || t.project || 'General']));
+  const byProject = {};
+  sessions
+    .filter((s) => s.completed !== false && !s.skipped)
+    .forEach((s) => {
+      const project = taskProject.get(s.taskId) || 'General';
+      byProject[project] = (byProject[project] || 0) + Number(s.duration || 25);
+    });
+  return Object.entries(byProject)
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, 5)
+    .map(([name, minutes]) => ({ name, minutes }));
+};
 
 const StatsView = () => {
   const [currentUser, setCurrentUser] = useState(null);
@@ -83,12 +53,7 @@ const StatsView = () => {
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
-    });
-    return () => unsubscribeAuth();
-  }, []);
+  useEffect(() => onAuthStateChanged(auth, setCurrentUser), []);
 
   useEffect(() => {
     if (!currentUser) {
@@ -99,26 +64,29 @@ const StatsView = () => {
     }
 
     setLoading(true);
-    const tasksQuery = query(collection(db, 'tasks'), where('userId', '==', currentUser.uid));
-    const sessionsQuery = query(collection(db, 'pomodoro_sessions'), where('userId', '==', currentUser.uid));
-
     let tasksReady = false;
     let sessionsReady = false;
     const markReady = () => {
       if (tasksReady && sessionsReady) setLoading(false);
     };
 
-    const unsubTasks = onSnapshot(tasksQuery, (snapshot) => {
-      setTasks(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
-      tasksReady = true;
-      markReady();
-    });
+    const unsubTasks = onSnapshot(
+      query(collection(db, 'tasks'), where('userId', '==', currentUser.uid)),
+      (snapshot) => {
+        setTasks(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
+        tasksReady = true;
+        markReady();
+      }
+    );
 
-    const unsubSessions = onSnapshot(sessionsQuery, (snapshot) => {
-      setSessions(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
-      sessionsReady = true;
-      markReady();
-    });
+    const unsubSessions = onSnapshot(
+      query(collection(db, 'pomodoro_sessions'), where('userId', '==', currentUser.uid)),
+      (snapshot) => {
+        setSessions(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
+        sessionsReady = true;
+        markReady();
+      }
+    );
 
     return () => {
       unsubTasks();
@@ -128,154 +96,160 @@ const StatsView = () => {
 
   const pomodoro = useMemo(() => buildPomodoroAnalytics(sessions), [sessions]);
 
-  const taskSummary = useMemo(() => {
+  const momentumSummary = useMemo(() => {
+    if (!currentUser) return { momentum_score: 0, trend: 'stable' };
+    const previousScore = loadPreviousMomentumScore(currentUser.uid);
+    const summary = calculateMomentumScore({ tasks, sessions, previousScore });
+    saveMomentumScore(currentUser.uid, summary.momentum_score);
+    return summary;
+  }, [tasks, sessions, currentUser]);
+
+  const streak = useMemo(() => computeStreak(sessions), [sessions]);
+  const projectTime = useMemo(() => computeProjectTime(sessions, tasks), [sessions, tasks]);
+  const maxProjectMinutes = Math.max(1, ...projectTime.map((p) => p.minutes));
+
+  const weekMinutes = useMemo(() => {
+    const weekSessions = sessions.filter((s) => {
+      const d = s.createdAt?.toDate?.() || new Date(s.createdAt);
+      const weekAgo = new Date();
+      weekAgo.setDate(weekAgo.getDate() - 7);
+      return d >= weekAgo && s.completed !== false && !s.skipped;
+    });
+    return weekSessions.reduce((sum, s) => sum + Number(s.duration || 25), 0);
+  }, [sessions]);
+
+  const completionRate = useMemo(() => {
     const completed = tasks.filter((t) => t.completed).length;
-    return {
-      total: tasks.length,
-      completed,
-      active: tasks.length - completed,
-      rate: tasks.length ? Math.round((completed / tasks.length) * 100) : 0,
-    };
+    return tasks.length ? Math.round((completed / tasks.length) * 100) : 0;
   }, [tasks]);
+
+  if (loading) {
+    return (
+      <div className="stats-loading stats-page">
+        <div className="skeleton skeleton-title" />
+        <div className="skeleton" style={{ height: 160 }} />
+        <div className="skeleton" style={{ height: 200 }} />
+      </div>
+    );
+  }
 
   return (
     <motion.div
+      className="stats-page"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        minHeight: 0,
-        backgroundColor: 'var(--bg-color)',
-        padding: 'var(--spacing-4)',
-        overflowY: 'auto',
-      }}
+      transition={{ duration: 0.3 }}
     >
-      <header style={{ marginBottom: 'var(--spacing-4)', paddingBottom: 'var(--spacing-3)', borderBottom: '1px solid var(--border-color)' }}>
-        <h1 style={{ fontSize: '20px', fontWeight: 600, margin: '0 0 var(--spacing-1)', color: 'var(--text-color-dark)' }}>
-          Productivity stats
-        </h1>
-        <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-color-light)' }}>
-          Focus sessions, completion, and timing patterns
-        </p>
+      <header className="stats-header">
+        <h1 className="stats-header__title">Insights</h1>
+        <p className="stats-header__subtitle">Your focus patterns, at a glance</p>
       </header>
 
-      {loading ? (
-        <div style={{ padding: 'var(--spacing-8)', color: 'var(--text-color-light)', fontSize: 14 }}>
-          Loading analytics…
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-4)' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 'var(--spacing-3)' }}>
-            <StatCard label="Today" value={pomodoro.today} note="completed focus sessions" />
-            <StatCard label="This week" value={pomodoro.week} note="Mon–Sun focus count" />
-            <StatCard label="This month" value={pomodoro.month} note="calendar month" />
-            <StatCard label="Focus minutes" value={pomodoro.totalMinutes} note="all-time logged" />
+      <section className="stats-hero">
+        <div className="stats-hero__primary">
+          <div>
+            <span className="stats-hero__value">{Math.round(weekMinutes / 60)}</span>
+            <span className="stats-hero__unit">h</span>
           </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 'var(--spacing-3)' }}>
-            <StatCard label="Tasks done" value={taskSummary.completed} note={`${taskSummary.rate}% of ${taskSummary.total}`} />
-            <StatCard label="Active tasks" value={taskSummary.active} note="in your workspace" />
-            <StatCard label="Total focus" value={pomodoro.totalFocus} note="completed pomodoros" />
-          </div>
-
-          <section
-            style={{
-              padding: 'var(--spacing-4)',
-              borderRadius: 'var(--radius-md)',
-              backgroundColor: 'var(--secondary-bg)',
-              borderBottom: '1px solid var(--border-color)',
-            }}
-          >
-            <h2 style={{ fontSize: '14px', fontWeight: 600, margin: 0, color: 'var(--text-color-dark)' }}>Last 7 days</h2>
-            {pomodoro.hasData ? (
-              <BarChart data={pomodoro.dailyCounts} maxValue={pomodoro.maxDaily} />
-            ) : (
-              <p style={{ fontSize: 13, color: 'var(--text-color-light)', marginTop: 'var(--spacing-3)' }}>
-                Complete a focus session to see your daily rhythm.
-              </p>
-            )}
-          </section>
-
-          <section
-            style={{
-              padding: 'var(--spacing-4)',
-              borderRadius: 'var(--radius-md)',
-              backgroundColor: 'var(--secondary-bg)',
-              borderBottom: '1px solid var(--border-color)',
-            }}
-          >
-            <h2 style={{ fontSize: '14px', fontWeight: 600, margin: 0, color: 'var(--text-color-dark)' }}>Focus heatmap (by hour)</h2>
-            <p style={{ fontSize: 12, color: 'var(--text-color-light)', margin: 'var(--spacing-1) 0 0' }}>
-              When you tend to complete pomodoros (6am–10pm)
-            </p>
-            {pomodoro.hasData ? (
-              <Heatmap buckets={pomodoro.hourBuckets} maxValue={pomodoro.maxHour} />
-            ) : (
-              <p style={{ fontSize: 13, color: 'var(--text-color-light)', marginTop: 'var(--spacing-3)' }}>
-                No timing data yet — your heatmap will appear after a few sessions.
-              </p>
-            )}
-          </section>
-
-          <section
-            style={{
-              padding: 'var(--spacing-4)',
-              borderRadius: 'var(--radius-md)',
-              backgroundColor: 'var(--secondary-bg)',
-              borderBottom: '1px solid var(--border-color)',
-            }}
-          >
-            <h2 style={{ fontSize: '14px', fontWeight: 600, margin: 0, color: 'var(--text-color-dark)' }}>Recent completions</h2>
-            {pomodoro.completionTimes.length > 0 ? (
-              <ul style={{ margin: 'var(--spacing-3) 0 0', padding: 0, listStyle: 'none' }}>
-                {pomodoro.completionTimes.map((item) => (
-                  <li
-                    key={item.label}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      padding: 'var(--spacing-2) 0',
-                      borderBottom: '1px solid var(--border-color)',
-                      fontSize: 13,
-                      color: 'var(--text-color)',
-                    }}
-                  >
-                    <span>{item.label}</span>
-                    <span style={{ color: 'var(--text-color-light)' }}>{item.minutes} min</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p style={{ fontSize: 13, color: 'var(--text-color-light)', marginTop: 'var(--spacing-3)' }}>
-                Session timestamps will show here once you log focus time.
-              </p>
-            )}
-          </section>
-
-          {pomodoro.weekEntries.length > 0 && (
-            <section
-              style={{
-                padding: 'var(--spacing-4)',
-                borderRadius: 'var(--radius-md)',
-                backgroundColor: 'var(--secondary-bg)',
-                borderBottom: '1px solid var(--border-color)',
-              }}
-            >
-              <h2 style={{ fontSize: '14px', fontWeight: 600, margin: 0, color: 'var(--text-color-dark)' }}>Weekly totals</h2>
-              <BarChart
-                data={pomodoro.weekEntries.map(([week, count]) => ({
-                  label: week.slice(5),
-                  count,
-                }))}
-                maxValue={Math.max(1, ...pomodoro.weekEntries.map(([, c]) => c))}
-                barColor="var(--accent-color-blue)"
-              />
-            </section>
-          )}
+          <div className="stats-hero__label">Focus time this week</div>
         </div>
+
+        <div className="stats-hero__secondary">
+          <div className="stats-metric">
+            <div className="stats-streak">
+              <span className="stats-streak__days">{streak}</span>
+              <span className="stats-metric__label">day streak</span>
+            </div>
+          </div>
+          <div className="stats-metric">
+            <div className="stats-metric__value">{pomodoro.week}</div>
+            <div className="stats-metric__label">Sessions this week</div>
+          </div>
+          <div className="stats-metric">
+            <div className="stats-metric__value">{momentumSummary.momentum_score}</div>
+            <div className="stats-metric__label">Momentum</div>
+            <div className={`stats-metric__trend${momentumSummary.trend === 'down' ? ' stats-metric__trend--down' : ''}`}>
+              {momentumSummary.trend === 'up' ? 'Trending up' : momentumSummary.trend === 'down' ? 'Trending down' : 'Stable'}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="stats-section">
+        <h2 className="stats-section__title">Daily rhythm</h2>
+        <p className="stats-section__desc">Focus sessions over the last 7 days</p>
+        {pomodoro.hasData ? (
+          <div className="stats-bars">
+            {pomodoro.dailyCounts.map((item) => (
+              <div key={item.date} className="stats-bar-col">
+                <span className="stats-bar__count">{item.count || ''}</span>
+                <div
+                  className={`stats-bar${item.count === 0 ? ' stats-bar--empty' : ''}`}
+                  style={{ height: `${Math.max(3, (item.count / pomodoro.maxDaily) * 100)}%` }}
+                  title={`${item.count} sessions`}
+                />
+                <span className="stats-bar__label">{item.label}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="stats-empty">Complete a focus session to see your rhythm.</p>
+        )}
+      </section>
+
+      <section className="stats-section">
+        <h2 className="stats-section__title">Peak hours</h2>
+        <p className="stats-section__desc">When you tend to focus (6am – 10pm)</p>
+        {pomodoro.hasData ? (
+          <div className="stats-heatmap">
+            {pomodoro.hourBuckets.filter((b) => b.hour >= 6 && b.hour <= 22).map((b) => {
+              const intensity = b.count / pomodoro.maxHour;
+              return (
+                <div
+                  key={b.hour}
+                  className="stats-heatmap__cell"
+                  title={`${b.hour}:00 — ${b.count} sessions`}
+                  style={{
+                    background: b.count === 0
+                      ? undefined
+                      : `rgba(124, 58, 237, ${0.12 + intensity * 0.55})`,
+                  }}
+                >
+                  {b.hour}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="stats-empty">Your heatmap will appear after a few sessions.</p>
+        )}
+      </section>
+
+      {projectTime.length > 0 && (
+        <section className="stats-section">
+          <h2 className="stats-section__title">Time by project</h2>
+          <p className="stats-section__desc">Where your focus goes</p>
+          <div className="stats-projects">
+            {projectTime.map((project) => (
+              <div key={project.name} className="stats-project-row">
+                <span className="stats-project-row__name">{project.name}</span>
+                <div className="stats-project-row__bar-wrap">
+                  <div
+                    className="stats-project-row__bar"
+                    style={{ width: `${(project.minutes / maxProjectMinutes) * 100}%` }}
+                  />
+                </div>
+                <span className="stats-project-row__time">{Math.round(project.minutes / 60)}h</span>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
+
+      <section className="stats-section">
+        <h2 className="stats-section__title">Completion</h2>
+        <p className="stats-section__desc">{completionRate}% of tasks completed · {pomodoro.totalFocus} total focus sessions</p>
+      </section>
     </motion.div>
   );
 };

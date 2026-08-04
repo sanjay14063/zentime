@@ -1,0 +1,249 @@
+.calendar-grid {
+  position: relative;
+  width: 100%;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  background-color: var(--bg-color);
+  overflow: hidden;
+}
+
+.calendar-grid__times {
+  position: absolute;
+  left: 0;
+  top: var(--calendar-header-height, 52px);
+  width: 60px;
+  height: calc(100% - var(--calendar-header-height, 52px));
+  border-right: 1px solid var(--border-color);
+  background-color: transparent;
+  z-index: 10;
+}
+
+.calendar-grid__time-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  padding-left: var(--spacing-3);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  border-top: 1px solid var(--border-color);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.calendar-grid__days {
+  position: absolute;
+  left: 60px;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+}
+
+.calendar-grid__day {
+  position: relative;
+}
+
+.calendar-grid__day:not(:last-child) {
+  border-right: 1px solid var(--border-color);
+}
+
+.calendar-grid__day-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  height: var(--calendar-header-height, 52px);
+  padding: var(--spacing-3) var(--spacing-2);
+  background-color: var(--secondary-bg);
+  border-bottom: 1px solid var(--border-color);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.calendar-grid__day-name {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-color-dark);
+}
+
+.calendar-grid__day-date {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.calendar-grid__cells {
+  position: relative;
+  height: calc(100% - var(--calendar-header-height, 52px));
+}
+
+.calendar-grid__cell {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--border-color);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.calendar-grid__cell:hover {
+  background-color: var(--primary-tint);
+}
+
+/* Blocks — align flush with grid cells */
+.calendar-grid__block {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: var(--radius-md);
+  padding: 5px 7px;
+  overflow: hidden;
+  cursor: move;
+  z-index: 20;
+  transition: opacity var(--transition-fast), box-shadow var(--transition-fast);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 1px;
+}
+
+.calendar-grid__block:hover {
+  z-index: 25 !important;
+  box-shadow: var(--shadow-sm);
+}
+
+.calendar-grid__block--compact {
+  padding: 2px 6px 3px;
+  gap: 0;
+}
+
+.calendar-grid__block--compact .calendar-grid__block-label {
+  font-size: 8px;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+}
+
+.calendar-grid__block--compact .calendar-grid__block-title {
+  font-size: 10px;
+  -webkit-line-clamp: 1;
+  line-height: 1.15;
+  flex: 0 1 auto;
+}
+
+.calendar-grid__block--medium {
+  padding: 4px 7px;
+}
+
+.calendar-grid__block--medium .calendar-grid__block-title {
+  -webkit-line-clamp: 2;
+}
+
+.calendar-grid__block--readonly {
+  cursor: pointer;
+}
+
+/* Forecast — dashed, muted gradient */
+.calendar-grid__block--generated {
+  background: var(--primary-tint);
+  color: var(--text-color-dark);
+  border: 1px dashed var(--primary-tint-border);
+  opacity: 0.9;
+}
+
+/* Google Calendar — soft green tint */
+.calendar-grid__block--calendar {
+  background: var(--success-tint);
+  color: var(--text-color-dark);
+  border: 1px solid var(--success-tint-border);
+}
+
+.calendar-grid__block--readonly.calendar-grid__block--calendar {
+  background: var(--success-tint);
+  border-color: var(--success-tint-border);
+  color: var(--text-color-dark);
+}
+
+/* Commitments — neutral blue tint */
+.calendar-grid__block--commitment {
+  background: rgba(59, 130, 246, 0.08);
+  color: var(--text-color-dark);
+  border: 1px solid rgba(59, 130, 246, 0.18);
+}
+
+.calendar-grid__block--readonly.calendar-grid__block--commitment {
+  background: rgba(59, 130, 246, 0.08);
+  border-color: rgba(59, 130, 246, 0.18);
+  color: var(--text-color-dark);
+}
+
+.calendar-grid__block--cancelled {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+
+.calendar-grid__block-label {
+  font-size: 9px;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+.calendar-grid__block-title {
+  font-size: 11px;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  flex: 1;
+  min-height: 0;
+}
+
+.calendar-grid__block-time {
+  font-size: 9px;
+  line-height: 1.2;
+  opacity: 0.65;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.calendar-grid__resize-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 4px;
+  cursor: ns-resize;
+  background-color: transparent;
+}
+
+.calendar-grid__resize-handle:hover {
+  background-color: rgba(124, 58, 237, 0.2);
+}
+
+.calendar-grid__resize-handle--top { top: 0; }
+.calendar-grid__resize-handle--bottom { bottom: 0; }
+
+.calendar-grid__drag-preview {
+  position: absolute;
+  background-color: var(--primary-tint);
+  border: 1px dashed var(--primary-color);
+  border-radius: var(--radius-md);
+  pointer-events: none;
+  z-index: 30;
+  opacity: 0.8;
+}

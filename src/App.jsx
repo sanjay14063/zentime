@@ -24,7 +24,6 @@ const KeyboardShortcutsPanel = lazy(() => import('./views/settings/KeyboardShort
 const StatsView = lazy(() => import('./views/StatsView'));
 const WeeklyReviewView = lazy(() => import('./views/WeeklyReviewView'));
 const TodaysPlan = lazy(() => import('./components/TodaysPlan'));
-const WeeklyPlanView = lazy(() => import('./components/WeeklyPlanView'));
 const SearchView = lazy(() => import('./views/SearchView'));
 const OnboardingWizard = lazy(() => import('./components/OnboardingWizard'));
 const LazyDecisionButton = lazy(() => import('./components/DecisionButton'));
@@ -108,7 +107,6 @@ const AppContent = () => {
                         <Route path="/tasks" element={<TaskView />} />
                         <Route path="/timetable" element={<TimetableView />} />
                         <Route path="/plan" element={<TodaysPlan />} />
-                        <Route path="/weekly" element={<WeeklyPlanView />} />
                         <Route path="/settings" element={<SettingsLayout />}>
                           <Route index element={<SettingsView />} />
                           <Route path="shortcuts" element={<KeyboardShortcutsPanel />} />
