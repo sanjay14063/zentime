@@ -14,8 +14,18 @@
  * - difficulty: 'low' | 'medium' | 'high'
  * - priority: number (1-5)
  * - estimatedDuration: number (minutes)
+ * - actualDuration: number | null (minutes worked; null if never started)
+ * - estimateSource: USER | KEYWORD_LIBRARY | CATEGORY_DEFAULT | PROJECT_DEFAULT | FALLBACK | UNKNOWN
+ * - estimateConfidence: HIGH | MEDIUM | LOW
+ * - scheduledStart: ISO string | null
+ * - scheduledEnd: ISO string | null
+ * - actualStart: ISO string | null
+ * - actualEnd: ISO string | null
+ * - estimationErrorMinutes: number | null (stored analytics: actual - estimated)
  * - status: 'pending' | 'scheduled' | 'active' | 'completed' | 'skipped'
  * - rawInput: string | null
+ * - description: string (HTML, optional rich-text notes)
+ * - subtasks: Subtask[] (embedded checklist items)
  * 
  * AI-inferred fields (hidden from user, calculated by Priority Engine):
  * - urgencyScore: number (0-100)
@@ -41,9 +51,19 @@ export const TaskSchema = {
   priority: 3,
   difficulty: 'medium',
   estimatedDuration: 60,
+  actualDuration: null,
+  estimateSource: null,
+  estimateConfidence: null,
+  scheduledStart: null,
+  scheduledEnd: null,
+  actualStart: null,
+  actualEnd: null,
+  estimationErrorMinutes: null,
   deadline: null,
   status: 'pending',
   rawInput: null,
+  description: '',
+  subtasks: [],
   
   // AI-inferred (hidden)
   urgencyScore: 0,

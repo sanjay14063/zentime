@@ -1,262 +1,208 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { db, auth } from '../firebase/config';
-import { collection, query, where, onSnapshot, addDoc, getDocs, orderBy, limit } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, addDoc } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
-import { startOfWeek, endOfWeek, format, isWithinInterval, differenceInDays } from 'date-fns';
+import { format } from 'date-fns';
 import { HiCheckCircle, HiXCircle, HiLightBulb, HiTrendingUp, HiTrendingDown } from 'react-icons/hi';
-import { buildWeeklyAdjustment, saveWeeklyAdjustment, loadWeeklyAdjustment } from '../services/taskBehaviorEngine';
+import { loadPreviousMomentumScore, saveWeeklyAdjustment } from '../services/taskBehaviorEngine';
+import { useExecution } from '../contexts/ExecutionContext';
+import {
+  buildWeeklyReviewInsightList,
+  computeWeeklyReviewMetrics,
+  formatCompletionRateLabel,
+  metricsToWeeklyAdjustment,
+  resolveWeeklyReviewNotification,
+  resolveWeeklyReviewPeriod,
+  selectCurrentWeekReview,
+} from '../services/weeklyReview.js';
+import './WeeklyReviewView.css';
 
 const WeeklyReviewView = () => {
+  const { weeklyPlan } = useExecution();
   const [currentUser, setCurrentUser] = useState(null);
   const [tasks, setTasks] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [projects, setProjects] = useState([]);
+  const [reviews, setReviews] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [strategicQuestion, setStrategicQuestion] = useState('');
   const [submitted, setSubmitted] = useState(false);
-  const [lastReview, setLastReview] = useState(null);
-  const [weeklyAdjustment, setWeeklyAdjustment] = useState(null);
+  const [submitError, setSubmitError] = useState(null);
 
-  // Get current week
-  const weekStart = useMemo(() => startOfWeek(new Date(), { weekStartsOn: 1 }), []);
-  const weekEnd = useMemo(() => endOfWeek(new Date(), { weekStartsOn: 1 }), []);
+  const todayKey = format(new Date(), 'yyyy-MM-dd');
+  const reviewPeriod = useMemo(
+    () => resolveWeeklyReviewPeriod(new Date()),
+    [todayKey],
+  );
+  const { weekStart, weekEnd } = reviewPeriod;
+
+  useEffect(() => onAuthStateChanged(auth, setCurrentUser), []);
 
   useEffect(() => {
-    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
-    });
-    return () => unsubscribeAuth();
-  }, []);
-
-  // Fetch tasks
-  useEffect(() => {
-    if (currentUser) {
-      const tasksQuery = query(
-        collection(db, 'tasks'),
-        where('userId', '==', currentUser.uid)
-      );
-      
-      const unsubscribe = onSnapshot(tasksQuery, (snapshot) => {
-        const fetched = snapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        }));
-        setTasks(fetched);
-      });
-      
-      return () => unsubscribe();
+    if (!currentUser) {
+      setTasks([]);
+      setSessions([]);
+      setProjects([]);
+      setReviews([]);
+      setLoadError(null);
+      setLoading(false);
+      return undefined;
     }
-  }, [currentUser]);
 
-  // Fetch sessions
-  useEffect(() => {
-    if (currentUser) {
-      const sessionsQuery = query(
-        collection(db, 'pomodoro_sessions'),
-        where('userId', '==', currentUser.uid),
-        orderBy('createdAt', 'desc')
-      );
-      
-      const unsubscribe = onSnapshot(sessionsQuery, (snapshot) => {
-        const fetched = snapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        }));
-        setSessions(fetched);
-      });
-      
-      return () => unsubscribe();
-    }
-  }, [currentUser]);
+    setLoading(true);
+    setLoadError(null);
 
-  // Fetch projects
-  useEffect(() => {
-    if (currentUser) {
-      const projectsQuery = query(
-        collection(db, 'projects'),
-        where('userId', '==', currentUser.uid)
-      );
-      
-      const unsubscribe = onSnapshot(projectsQuery, (snapshot) => {
-        const fetched = snapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        }));
-        setProjects(fetched);
-      });
-      
-      return () => unsubscribe();
-    }
-  }, [currentUser]);
+    let tasksReady = false;
+    let sessionsReady = false;
+    let projectsReady = false;
+    let reviewsReady = false;
+    /** @type {string | null} */
+    let firstError = null;
 
-  // Check for existing review
-  useEffect(() => {
-    if (currentUser) {
-      const reviewsQuery = query(
-        collection(db, 'weekly_reviews'),
-        where('userId', '==', currentUser.uid),
-        orderBy('createdAt', 'desc'),
-        limit(1)
-      );
-      
-      getDocs(reviewsQuery).then((snapshot) => {
-        if (!snapshot.empty) {
-          const review = snapshot.docs[0].data();
-          const reviewDate = new Date(review.weekStart);
-          
-          // Check if review is for current week
-          if (isWithinInterval(reviewDate, { start: weekStart, end: weekEnd })) {
-            setLastReview(review);
-            setStrategicQuestion(review.strategicQuestion || '');
-            setSubmitted(true);
-          }
-        }
+    const markReady = () => {
+      if (tasksReady && sessionsReady && projectsReady && reviewsReady) {
         setLoading(false);
-      });
-    }
-  }, [currentUser, weekStart, weekEnd]);
-
-  // Calculate insights
-  const insights = useMemo(() => {
-    if (tasks.length === 0 && sessions.length === 0) {
-      return [];
-    }
-
-    const weekTasks = tasks.filter(task => {
-      const taskDate = new Date(task.createdAt);
-      return isWithinInterval(taskDate, { start: weekStart, end: weekEnd });
-    });
-
-    const weekSessions = sessions.filter(session => {
-      const sessionDate = new Date(session.createdAt);
-      return isWithinInterval(sessionDate, { start: weekStart, end: weekEnd });
-    });
-
-    const completedTasks = weekTasks.filter(t => t.completed);
-    const plannedTasks = weekTasks.length;
-    const completionRate = plannedTasks > 0 ? (completedTasks.length / plannedTasks) * 100 : 0;
-
-    const completedSessions = weekSessions.filter(s => s.completed);
-    const sessionSuccessRate = weekSessions.length > 0 
-      ? (completedSessions.length / weekSessions.length) * 100 
-      : 0;
-
-    // Find stalled projects
-    const stalledProjects = projects.filter(project => {
-      if (!project.taskIds || project.taskIds.length === 0) return false;
-      
-      const projectTasks = tasks.filter(t => project.taskIds.includes(t.id));
-      const recentActivity = projectTasks.some(task => {
-        const updated = new Date(task.updatedAt || task.createdAt);
-        const daysSinceUpdate = differenceInDays(new Date(), updated);
-        return daysSinceUpdate <= 7;
-      });
-      
-      return !recentActivity && projectTasks.some(t => !t.completed);
-    });
-
-    // Calculate time leakage (sessions that were interrupted or not completed)
-    const interruptedSessions = weekSessions.filter(s => s.interrupted || !s.completed);
-    const timeLeakage = interruptedSessions.length;
-
-    const insightsList = [];
-
-    // Insight 1: Completion rate
-    if (plannedTasks > 0) {
-      if (completionRate >= 80) {
-        insightsList.push({
-          type: 'success',
-          icon: HiCheckCircle,
-          text: `You completed ${completedTasks.length} out of ${plannedTasks} tasks this week (${completionRate.toFixed(0)}% completion rate)`,
-        });
-      } else if (completionRate < 50) {
-        insightsList.push({
-          type: 'warning',
-          icon: HiTrendingDown,
-          text: `Completion rate was ${completionRate.toFixed(0)}% - consider reducing planned tasks or adjusting expectations`,
-        });
-      } else {
-        insightsList.push({
-          type: 'info',
-          icon: HiTrendingUp,
-          text: `You completed ${completedTasks.length} out of ${plannedTasks} tasks this week`,
-        });
+        setLoadError(firstError);
       }
-    }
+    };
 
-    // Insight 2: Session success rate
-    if (weekSessions.length > 0) {
-      if (sessionSuccessRate >= 80) {
-        insightsList.push({
-          type: 'success',
-          icon: HiCheckCircle,
-          text: `High focus session success rate: ${sessionSuccessRate.toFixed(0)}% of sessions completed`,
-        });
-      } else if (sessionSuccessRate < 50) {
-        insightsList.push({
-          type: 'warning',
-          icon: HiTrendingDown,
-          text: `Focus sessions struggled: only ${sessionSuccessRate.toFixed(0)}% were completed`,
-        });
+    const handleSnapshotError = (label) => (error) => {
+      console.error(`Weekly review ${label} listener failed:`, error);
+      if (!firstError) {
+        firstError = `Could not load ${label}. ${error?.message || 'Please try again.'}`;
       }
-    }
+      if (label === 'tasks') tasksReady = true;
+      if (label === 'sessions') sessionsReady = true;
+      if (label === 'projects') projectsReady = true;
+      if (label === 'reviews') reviewsReady = true;
+      markReady();
+    };
 
-    // Insight 3: Stalled projects
-    if (stalledProjects.length > 0) {
-      insightsList.push({
-        type: 'warning',
-        icon: HiXCircle,
-        text: `${stalledProjects.length} project(s) have stalled - no activity in the last 7 days`,
-      });
-    }
+    const unsubTasks = onSnapshot(
+      query(collection(db, 'tasks'), where('userId', '==', currentUser.uid)),
+      (snapshot) => {
+        setTasks(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
+        tasksReady = true;
+        markReady();
+      },
+      handleSnapshotError('tasks'),
+    );
 
-    // Insight 4: Time leakage
-    if (timeLeakage > 0) {
-      insightsList.push({
-        type: 'info',
-        icon: HiLightBulb,
-        text: `${timeLeakage} focus session(s) were interrupted - consider blocking distractions`,
-      });
-    }
+    const unsubSessions = onSnapshot(
+      query(collection(db, 'pomodoro_sessions'), where('userId', '==', currentUser.uid)),
+      (snapshot) => {
+        setSessions(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
+        sessionsReady = true;
+        markReady();
+      },
+      handleSnapshotError('sessions'),
+    );
 
-    // Insight 5: High-effort task completion
-    const highEffortCompleted = completedTasks.filter(t => 
-      (t.estimatedEffort || t.effort_level) === 'high'
-    ).length;
-    if (highEffortCompleted > 0) {
-      insightsList.push({
-        type: 'success',
-        icon: HiCheckCircle,
-        text: `You completed ${highEffortCompleted} high-effort task(s) this week - great work!`,
-      });
-    }
+    const unsubProjects = onSnapshot(
+      query(collection(db, 'projects'), where('userId', '==', currentUser.uid)),
+      (snapshot) => {
+        setProjects(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
+        projectsReady = true;
+        markReady();
+      },
+      handleSnapshotError('projects'),
+    );
 
-    // Limit to 5 insights
-    return insightsList.slice(0, 5);
-  }, [tasks, sessions, projects, weekStart, weekEnd]);
+    const unsubReviews = onSnapshot(
+      query(collection(db, 'weekly_reviews'), where('userId', '==', currentUser.uid)),
+      (snapshot) => {
+        setReviews(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
+        reviewsReady = true;
+        markReady();
+      },
+      handleSnapshotError('reviews'),
+    );
+
+    return () => {
+      unsubTasks();
+      unsubSessions();
+      unsubProjects();
+      unsubReviews();
+    };
+  }, [currentUser]);
+
+  const lastReview = useMemo(
+    () => selectCurrentWeekReview(reviews, weekStart, weekEnd),
+    [reviews, weekStart, weekEnd],
+  );
+
+  const metrics = useMemo(() => computeWeeklyReviewMetrics({
+    tasks,
+    sessions,
+    weeklyPlan,
+    weekStart,
+    weekEnd,
+    previousMomentumScore: currentUser
+      ? loadPreviousMomentumScore(currentUser.uid)
+      : null,
+  }), [tasks, sessions, weeklyPlan, weekStart, weekEnd, currentUser]);
+
+  const weeklyAdjustment = useMemo(
+    () => metricsToWeeklyAdjustment(metrics),
+    [metrics],
+  );
 
   useEffect(() => {
-    const previousAdjustment = loadWeeklyAdjustment();
-    const adjustment = buildWeeklyAdjustment({
-      tasks,
-      sessions,
-      previousAdjustment,
-    });
-    setWeeklyAdjustment(adjustment);
-    saveWeeklyAdjustment(adjustment);
-  }, [tasks, sessions]);
+    saveWeeklyAdjustment(weeklyAdjustment);
+  }, [weeklyAdjustment]);
+
+  useEffect(() => {
+    if (lastReview) {
+      setStrategicQuestion(lastReview.strategicQuestion || '');
+      setSubmitted(true);
+    } else if (!loading) {
+      setSubmitted(false);
+    }
+  }, [lastReview, loading]);
+
+  const insights = useMemo(() => buildWeeklyReviewInsightList({
+    metrics,
+    projects,
+    tasks,
+    sessions,
+    weekStart,
+    weekEnd,
+    icons: {
+      success: HiCheckCircle,
+      warning: HiTrendingDown,
+      info: HiTrendingUp,
+      down: HiTrendingDown,
+      lightbulb: HiLightBulb,
+      cancel: HiXCircle,
+    },
+  }), [metrics, projects, tasks, sessions, weekStart, weekEnd]);
+
+  const notification = useMemo(
+    () => resolveWeeklyReviewNotification({ metrics, reviewSaved: Boolean(lastReview) }),
+    [metrics, lastReview],
+  );
 
   const handleSubmit = async () => {
     if (!currentUser || !strategicQuestion.trim()) return;
 
+    setSubmitError(null);
     try {
       await addDoc(collection(db, 'weekly_reviews'), {
         userId: currentUser.uid,
         weekStart: weekStart.toISOString(),
         weekEnd: weekEnd.toISOString(),
-        insights: insights.map(i => i.text),
+        insights: insights.map((i) => i.text),
         strategicQuestion: strategicQuestion.trim(),
+        metrics: {
+          plannedTaskCount: metrics.plannedTaskCount,
+          completedTaskCount: metrics.completedTaskCount,
+          completionRate: metrics.completionRate,
+          completionRateStatus: metrics.completionRateStatus,
+          momentumScore: metrics.momentumScore,
+          trend: metrics.trend,
+        },
         priorityWeights: {
           deadlineProximity: 1.0,
           personalImportance: 1.0,
@@ -271,19 +217,29 @@ const WeeklyReviewView = () => {
       setSubmitted(true);
     } catch (error) {
       console.error('Error submitting weekly review:', error);
+      setSubmitError(error?.message || 'Could not save your review. Please try again.');
     }
   };
 
   if (loading) {
     return (
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: '100%',
-        color: 'var(--text-color-light)',
-      }}>
-        Loading weekly review...
+      <div className="weekly-review-page weekly-review-page--loading page-shell">
+        <div className="weekly-review-loading">
+          <div className="skeleton skeleton-title" />
+          <div className="skeleton skeleton-text" style={{ width: '40%' }} />
+          <div className="skeleton" style={{ height: 120, marginTop: 24 }} />
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <div className="weekly-review-page page-shell">
+        <div className="weekly-review-empty card">
+          <p className="type-section-title">Sign in required</p>
+          <p className="type-body-sm">Sign in to view and save your weekly review.</p>
+        </div>
       </div>
     );
   }
@@ -293,246 +249,113 @@ const WeeklyReviewView = () => {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.3 }}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        minHeight: '100%',
-        backgroundColor: 'var(--bg-color)',
-        maxWidth: '800px',
-        margin: '0 auto',
-      }}
+      className="weekly-review-page page-shell"
     >
-      {/* Header */}
-      <div style={{
-        marginBottom: 'var(--spacing-6)',
-        paddingBottom: 'var(--spacing-4)',
-        borderBottom: '1px solid var(--border-color)',
-      }}>
-        <h1 style={{
-          fontSize: '32px',
-          fontWeight: 700,
-          color: 'var(--text-color-dark)',
-          margin: '0 0 var(--spacing-2) 0',
-          letterSpacing: '-0.03em',
-        }}>
-          Weekly Review
-        </h1>
-        <p style={{
-          fontSize: '15px',
-          color: 'var(--text-color-light)',
-          margin: 0,
-        }}>
-          {format(weekStart, 'MMM d')} - {format(weekEnd, 'MMM d, yyyy')}
+      <header className="weekly-review-header">
+        <span className="weekly-review-header__eyebrow">Reflection</span>
+        <h1 className="page-header__title">Weekly Review</h1>
+        <p className="page-header__subtitle">
+          {format(weekStart, 'MMM d')} – {format(weekEnd, 'MMM d, yyyy')}
         </p>
-      </div>
+      </header>
 
-      {weeklyAdjustment && (
-        <div style={{
-          marginBottom: 'var(--spacing-6)',
-          padding: 'var(--spacing-4)',
-          borderRadius: 'var(--radius-lg)',
-          backgroundColor: 'rgba(35, 131, 226, 0.08)',
-          border: '1px solid rgba(35, 131, 226, 0.2)',
-        }}>
-          <h2 style={{
-            fontSize: '20px',
-            fontWeight: 600,
-            color: 'var(--text-color-dark)',
-            margin: '0 0 var(--spacing-2) 0',
-          }}>
-            Weekly Auto Review
-          </h2>
-          <p style={{ margin: 0, color: 'var(--text-color-light)' }}>
-            Completion rate {weeklyAdjustment.completion_rate}% • Momentum {weeklyAdjustment.momentum_score}/100 • Trend {weeklyAdjustment.trend}
-          </p>
-          <p style={{ margin: 'var(--spacing-2) 0 0 0', color: 'var(--text-color-light)' }}>
-            Next-week workload factor {weeklyAdjustment.workload_factor} • focus blocks/day {weeklyAdjustment.recommended_daily_focus_blocks}
-          </p>
+      {notification && (
+        <div
+          className={`weekly-review-notice weekly-review-notice--${notification.type}`}
+          role="status"
+        >
+          <div>
+            <strong>{notification.title}</strong>
+            <p>{notification.message}</p>
+          </div>
         </div>
       )}
 
-      {/* Insights */}
-      <div style={{ marginBottom: 'var(--spacing-6)' }}>
-        <h2 style={{
-          fontSize: '20px',
-          fontWeight: 600,
-          color: 'var(--text-color-dark)',
-          marginBottom: 'var(--spacing-4)',
-        }}>
-          Key Insights
-        </h2>
-        
+      {loadError && (
+        <div className="alert alert--warning weekly-review-alert" role="status">
+          {loadError} Showing partial data where available.
+        </div>
+      )}
+
+      <section className="weekly-review-adjustment">
+        <h2 className="type-card-title">Weekly auto review</h2>
+        <p className="type-body-sm">
+          Completion rate {formatCompletionRateLabel(metrics)} · Momentum {metrics.momentumScore}/100 · Trend {metrics.trend}
+        </p>
+        <p className="type-caption">
+          {metrics.plannedTaskCount} planned task{metrics.plannedTaskCount === 1 ? '' : 's'} this week
+          {metrics.completionRateStatus === 'available'
+            ? ` · ${metrics.completedTaskCount} completed`
+            : ''}
+          {' · '}Next-week workload factor {metrics.workloadFactor} · focus blocks/day {metrics.recommendedDailyFocusBlocks}
+        </p>
+      </section>
+
+      <section className="weekly-review-section">
+        <h2 className="type-section-title">Key insights</h2>
+
         {insights.length === 0 ? (
-          <div style={{
-            padding: 'var(--spacing-6)',
-            borderRadius: 'var(--radius-lg)',
-            backgroundColor: 'var(--secondary-bg)',
-            border: '1px solid var(--border-color)',
-            textAlign: 'center',
-            color: 'var(--text-color-light)',
-          }}>
-            No data available for this week yet. Start working to see insights!
+          <div className="weekly-review-empty card">
+            <p className="type-body-sm">
+              No focus sessions or planned tasks yet for this week. Activity will appear here as you plan and execute work.
+            </p>
           </div>
         ) : (
-          <div style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 'var(--spacing-3)',
-          }}>
+          <div className="weekly-review-insights">
             {insights.map((insight, index) => {
               const Icon = insight.icon;
-              const colorMap = {
-                success: '#10b981',
-                warning: '#fbbf24',
-                info: 'var(--primary-color)',
-              };
-              
               return (
                 <motion.div
-                  key={index}
-                  initial={{ opacity: 0, x: -20 }}
+                  key={insight.text}
+                  initial={{ opacity: 0, x: -12 }}
                   animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: index * 0.1 }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 'var(--spacing-3)',
-                    padding: 'var(--spacing-4)',
-                    borderRadius: 'var(--radius-lg)',
-                    backgroundColor: 'var(--secondary-bg)',
-                    border: '1px solid var(--border-color)',
-                  }}
+                  transition={{ delay: index * 0.06 }}
+                  className={`weekly-review-insight weekly-review-insight--${insight.type}`}
                 >
-                  <Icon style={{
-                    fontSize: '24px',
-                    color: colorMap[insight.type],
-                    flexShrink: 0,
-                    marginTop: '2px',
-                  }} />
-                  <p style={{
-                    fontSize: '14px',
-                    color: 'var(--text-color)',
-                    margin: 0,
-                    lineHeight: 1.6,
-                  }}>
-                    {insight.text}
-                  </p>
+                  {Icon && <Icon className="weekly-review-insight__icon" aria-hidden="true" />}
+                  <p className="type-body-sm weekly-review-insight__text">{insight.text}</p>
                 </motion.div>
               );
             })}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Strategic Question */}
-      <div style={{ marginBottom: 'var(--spacing-6)' }}>
-        <h2 style={{
-          fontSize: '20px',
-          fontWeight: 600,
-          color: 'var(--text-color-dark)',
-          marginBottom: 'var(--spacing-4)',
-        }}>
-          Strategic Focus
-        </h2>
-        
+      <section className="weekly-review-section">
+        <h2 className="type-section-title">Strategic focus</h2>
+
         {submitted ? (
-          <div style={{
-            padding: 'var(--spacing-6)',
-            borderRadius: 'var(--radius-lg)',
-            backgroundColor: 'rgba(16, 185, 129, 0.1)',
-            border: '1px solid rgba(16, 185, 129, 0.3)',
-          }}>
-            <p style={{
-              fontSize: '16px',
-              fontWeight: 500,
-              color: 'var(--text-color-dark)',
-              marginBottom: 'var(--spacing-2)',
-            }}>
-              What matters most next week?
-            </p>
-            <p style={{
-              fontSize: '14px',
-              color: 'var(--text-color)',
-              margin: 0,
-              lineHeight: 1.6,
-            }}>
-              {strategicQuestion}
-            </p>
+          <div className="weekly-review-submitted card">
+            <p className="type-card-title">What matters most next week?</p>
+            <p className="type-body">{strategicQuestion}</p>
           </div>
         ) : (
-          <div style={{
-            padding: 'var(--spacing-6)',
-            borderRadius: 'var(--radius-lg)',
-            backgroundColor: 'var(--secondary-bg)',
-            border: '1px solid var(--border-color)',
-          }}>
-            <label style={{
-              display: 'block',
-              fontSize: '16px',
-              fontWeight: 500,
-              color: 'var(--text-color-dark)',
-              marginBottom: 'var(--spacing-3)',
-            }}>
+          <div className="weekly-review-form card">
+            <label className="type-card-title" htmlFor="weekly-review-question">
               What matters most next week?
             </label>
             <textarea
+              id="weekly-review-question"
               value={strategicQuestion}
               onChange={(e) => setStrategicQuestion(e.target.value)}
               placeholder="e.g., Finish the project proposal, improve focus session consistency, reduce task overload..."
               rows={4}
-              style={{
-                width: '100%',
-                padding: 'var(--spacing-3)',
-                borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--input-border)',
-                backgroundColor: 'var(--input-bg)',
-                color: 'var(--text-color)',
-                fontSize: '14px',
-                fontFamily: 'inherit',
-                resize: 'vertical',
-                transition: 'all var(--transition-fast)',
-                marginBottom: 'var(--spacing-4)',
-              }}
-              onFocus={(e) => {
-                e.target.style.borderColor = 'var(--input-focus)';
-                e.target.style.boxShadow = '0 0 0 1px var(--input-focus)';
-              }}
-              onBlur={(e) => {
-                e.target.style.borderColor = 'var(--input-border)';
-                e.target.style.boxShadow = 'none';
-              }}
+              className="weekly-review-form__textarea notion-input"
             />
+            {submitError && (
+              <div className="alert alert--error weekly-review-alert">{submitError}</div>
+            )}
             <button
+              type="button"
+              className="btn btn-primary"
               onClick={handleSubmit}
               disabled={!strategicQuestion.trim()}
-              style={{
-                padding: 'var(--spacing-2) var(--spacing-4)',
-                borderRadius: 'var(--radius-md)',
-                border: 'none',
-                backgroundColor: strategicQuestion.trim() ? 'var(--primary-color)' : 'var(--border-color)',
-                color: 'white',
-                fontSize: '14px',
-                fontWeight: 500,
-                cursor: strategicQuestion.trim() ? 'pointer' : 'not-allowed',
-                transition: 'all var(--transition-fast)',
-              }}
-              onMouseEnter={(e) => {
-                if (strategicQuestion.trim()) {
-                  e.currentTarget.style.backgroundColor = 'var(--primary-hover)';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (strategicQuestion.trim()) {
-                  e.currentTarget.style.backgroundColor = 'var(--primary-color)';
-                }
-              }}
             >
-              Save Review
+              Save review
             </button>
           </div>
         )}
-      </div>
+      </section>
     </motion.div>
   );
 };

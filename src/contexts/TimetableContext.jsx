@@ -1,18 +1,18 @@
 /**
  * Timetable Context
- * 
- * Manages timetable state (calendar events/blocks)
- * Clean, serializable state compatible with calendar APIs
+ *
+ * Manages timetable block editing. Schedule rendering comes from ExecutionContext.
  */
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { db, auth } from '../firebase/config';
-import { collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
-import { onAuthStateChanged } from 'firebase/auth';
-import { startOfWeek } from 'date-fns';
-import { generateWeeklySchedule, getWeekBlocksFromPlan, extractStableAllocations } from '../services/weeklyPlanner';
-import { calculateBlockLayout } from '../services/timetableModels';
-import { normalizeAnchor, normalizeTaskFromDb } from '../services/normalization';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { db } from '../firebase/config';
+import { addDoc, updateDoc, deleteDoc, doc, collection, onSnapshot } from 'firebase/firestore';
+import { useExecution } from './ExecutionContext';
+import {
+  loadSchedulingPreferences,
+  saveSchedulingPreferences,
+  SCHEDULING_PREFERENCES_CHANGED_EVENT,
+} from '../services/schedulingPreferences';
 
 const TimetableContext = createContext(null);
 
@@ -25,150 +25,61 @@ export const useTimetable = () => {
 };
 
 export const TimetableProvider = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState(null);
-  const [blocks, setBlocks] = useState([]); // All blocks from Firestore
-  const [recurringAnchors, setRecurringAnchors] = useState([]);
-  const [oneOffEvents, setOneOffEvents] = useState([]);
-  const [googleCalendarEvents, setGoogleCalendarEvents] = useState([]);
-  const [calendarConnection, setCalendarConnection] = useState(null);
-  const [tasks, setTasks] = useState([]);
-  const [projects, setProjects] = useState(new Map());
-  const [weekStart, setWeekStart] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
-  const [loading, setLoading] = useState(true);
+  const execution = useExecution();
+  const {
+    currentUser,
+    tasks,
+    projects,
+    weekBlocks,
+    weeklyPlan,
+    timeline: executionTimeline,
+    scheduleExplainability,
+    weekStart,
+    setWeekStart,
+    userBlocks: blocks,
+    executionSchedule,
+  } = execution;
+
+  const [loading, setLoading] = useState(false);
   const [selectedBlock, setSelectedBlock] = useState(null);
   const [editingBlock, setEditingBlock] = useState(null);
-  const previousWeeklyPlanRef = useRef(null);
+  const [calendarConnection, setCalendarConnection] = useState(null);
+  const [schedulingPreferences, setSchedulingPreferencesState] = useState(() => loadSchedulingPreferences());
 
-  // Fetch blocks from Firestore
   useEffect(() => {
-    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
-    });
+    const syncSchedulingPreferences = () => {
+      setSchedulingPreferencesState(loadSchedulingPreferences());
+    };
 
-    return () => unsubscribeAuth();
+    window.addEventListener(SCHEDULING_PREFERENCES_CHANGED_EVENT, syncSchedulingPreferences);
+    return () => window.removeEventListener(SCHEDULING_PREFERENCES_CHANGED_EVENT, syncSchedulingPreferences);
   }, []);
 
   useEffect(() => {
-    if (!currentUser) {
-      setBlocks([]);
-      setRecurringAnchors([]);
-      setOneOffEvents([]);
-      setTasks([]);
-      setProjects(new Map());
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    const blocksRef = collection(db, 'timetable_blocks');
-    const q = query(blocksRef, where('userId', '==', currentUser.uid));
-
-    const unsubscribeBlocks = onSnapshot(q, (snapshot) => {
-      const fetchedBlocks = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setBlocks(fetchedBlocks);
-      setLoading(false);
-    });
-
-    const unsubscribeAnchors = onSnapshot(
-      query(collection(db, 'recurring_anchors'), where('userId', '==', currentUser.uid)),
-      (snapshot) => {
-        setRecurringAnchors(snapshot.docs.map((anchorDoc) => normalizeAnchor({ id: anchorDoc.id, ...anchorDoc.data() })));
-      }
-    );
-
-    const unsubscribeEvents = onSnapshot(
-      query(collection(db, 'one_off_events'), where('userId', '==', currentUser.uid)),
-      (snapshot) => {
-        setOneOffEvents(snapshot.docs.map((eventDoc) => ({ id: eventDoc.id, ...eventDoc.data() })));
-      }
-    );
-
-    const unsubscribeTasks = onSnapshot(
-      query(collection(db, 'tasks'), where('userId', '==', currentUser.uid)),
-      (snapshot) => {
-        setTasks(snapshot.docs.map((taskDoc) => normalizeTaskFromDb({ id: taskDoc.id, ...taskDoc.data() })));
-      }
-    );
-
-    const unsubscribeProjects = onSnapshot(
-      query(collection(db, 'projects'), where('userId', '==', currentUser.uid)),
-      (snapshot) => {
-        const projectsMap = new Map();
-        snapshot.docs.forEach((projectDoc) => {
-          projectsMap.set(projectDoc.id, { id: projectDoc.id, ...projectDoc.data() });
-        });
-        setProjects(projectsMap);
-      }
-    );
-
-    return () => {
-      unsubscribeBlocks();
-      unsubscribeAnchors();
-      unsubscribeEvents();
-      unsubscribeTasks();
-      unsubscribeProjects();
-    };
+    setLoading(!currentUser);
   }, [currentUser]);
 
   useEffect(() => {
     if (!currentUser) {
-      setGoogleCalendarEvents([]);
       setCalendarConnection(null);
-      return;
+      return undefined;
     }
 
-    const eventsRef = collection(db, 'google_calendar_events');
-    const eventsQuery = query(eventsRef, where('userId', '==', currentUser.uid));
-    const unsubscribeEvents = onSnapshot(eventsQuery, (snapshot) => {
-      const fetchedEvents = snapshot.docs
-        .map((eventDoc) => ({
-          id: eventDoc.id,
-          ...eventDoc.data(),
-        }))
-        .filter((event) => event.sourceType === 'google_calendar');
-      setGoogleCalendarEvents(fetchedEvents);
+    return onSnapshot(doc(db, 'calendar_connections', currentUser.uid), (snapshot) => {
+      setCalendarConnection(snapshot.exists() ? snapshot.data() : null);
     });
-
-    const connectionRef = doc(db, 'calendar_connections', currentUser.uid);
-    const unsubscribeConnection = onSnapshot(connectionRef, (snapshot) => {
-      setCalendarConnection(snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null);
-    });
-
-    return () => {
-      unsubscribeEvents();
-      unsubscribeConnection();
-    };
   }, [currentUser]);
 
-  // Unified weekly schedule — single engine for Timetable + Today's Plan
-  const getWeekBlocks = useCallback(() => {
-    const stableAllocations = extractStableAllocations(previousWeeklyPlanRef.current);
-    const weeklyPlan = generateWeeklySchedule({
-      tasks,
-      projects,
-      weekStart,
-      userBlocks: blocks,
-      recurringAnchors,
-      oneOffEvents,
-      googleCalendarEvents,
-      planFromDate: new Date(),
-      stableAllocations,
+  const setSchedulingPreferences = (updates) => {
+    setSchedulingPreferencesState((prev) => {
+      const next = { ...prev, ...updates };
+      saveSchedulingPreferences(next);
+      return next;
     });
-    previousWeeklyPlanRef.current = weeklyPlan;
+  };
 
-    const blocksByDay = getWeekBlocksFromPlan(weeklyPlan);
+  const executionWindowsByDay = executionSchedule?.result?.context?.executionWindowsByDay ?? null;
 
-    Object.keys(blocksByDay).forEach((day) => {
-      blocksByDay[day] = calculateBlockLayout(blocksByDay[day]);
-    });
-
-    return blocksByDay;
-  }, [blocks, recurringAnchors, oneOffEvents, googleCalendarEvents, tasks, projects, weekStart]);
-
-  // Create a new block
   const createBlock = async (blockData) => {
     if (!currentUser) return null;
 
@@ -191,13 +102,11 @@ export const TimetableProvider = ({ children }) => {
     }
   };
 
-  // Update a block
   const updateBlock = async (blockId, updates) => {
     if (!currentUser) return;
 
     try {
-      const blockRef = doc(db, 'timetable_blocks', blockId);
-      await updateDoc(blockRef, {
+      await updateDoc(doc(db, 'timetable_blocks', blockId), {
         ...updates,
         updatedAt: new Date().toISOString(),
         isRecurring: !!updates.recurrenceRule,
@@ -208,7 +117,6 @@ export const TimetableProvider = ({ children }) => {
     }
   };
 
-  // Delete a block
   const deleteBlock = async (blockId) => {
     if (!currentUser) return;
 
@@ -220,9 +128,8 @@ export const TimetableProvider = ({ children }) => {
     }
   };
 
-  // Move block (change start time and day)
   const moveBlock = async (blockId, newStartTime, newDay) => {
-    const block = blocks.find(b => b.id === blockId);
+    const block = blocks.find((item) => item.id === blockId);
     if (!block) return;
 
     const currentStart = Number(block.startMinutes ?? block.startTime);
@@ -235,9 +142,8 @@ export const TimetableProvider = ({ children }) => {
     });
   };
 
-  // Resize block (change duration)
   const resizeBlock = async (blockId, newEndTime) => {
-    const block = blocks.find(b => b.id === blockId);
+    const block = blocks.find((item) => item.id === blockId);
     if (!block) return;
 
     await updateBlock(blockId, {
@@ -246,15 +152,10 @@ export const TimetableProvider = ({ children }) => {
   };
 
   const value = {
-    // State
     blocks,
-    recurringAnchors,
-    oneOffEvents,
     tasks,
     projects,
     currentUser,
-    googleCalendarEvents,
-    calendarConnection,
     weekStart,
     setWeekStart,
     loading,
@@ -262,11 +163,14 @@ export const TimetableProvider = ({ children }) => {
     setSelectedBlock,
     editingBlock,
     setEditingBlock,
-    
-    // Computed
-    weekBlocks: getWeekBlocks(),
-    
-    // Actions
+    weekBlocks,
+    weeklyPlan,
+    executionTimeline,
+    scheduleExplainability,
+    executionWindowsByDay,
+    schedulingPreferences,
+    setSchedulingPreferences,
+    calendarConnection,
     createBlock,
     updateBlock,
     deleteBlock,

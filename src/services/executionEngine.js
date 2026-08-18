@@ -98,6 +98,15 @@ export const skipTask = (taskId) => {
   return getExecutionState();
 };
 
+export const restoreTask = (taskId) => {
+  const task = ensureTaskState(taskId);
+  task.status = 'pending';
+  task.completedAt = null;
+  if (stateStore.currentTaskId === taskId) stateStore.currentTaskId = null;
+  refreshPointers();
+  return getExecutionState();
+};
+
 export const getExecutionState = () => ({
   executionState: clone(stateStore.executionState),
   currentTaskId: stateStore.currentTaskId,

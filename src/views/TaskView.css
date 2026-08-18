@@ -92,25 +92,31 @@
 }
 
 .task-completed-section {
-  margin-top: var(--spacing-2);
+  margin-top: var(--spacing-1);
   border-top: 1px solid var(--border-color);
-  padding-top: var(--spacing-3);
+  padding-top: var(--spacing-2);
 }
 
 .task-completed-section__toggle {
   display: flex;
   align-items: center;
-  gap: var(--spacing-2);
   width: 100%;
   padding: var(--spacing-2) var(--spacing-1);
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
+  letter-spacing: 0.01em;
   cursor: pointer;
   border-radius: var(--radius-md);
   transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.task-completed-section__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
 }
 
 .task-completed-section__toggle:hover {

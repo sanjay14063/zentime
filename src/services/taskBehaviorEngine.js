@@ -1,4 +1,5 @@
 import { addDays, format, isAfter, isBefore, parseISO, startOfDay } from 'date-fns';
+import { buildTaskStartMetadata } from './taskExecutionMetadata.js';
 
 const DAY_NAME_TO_INDEX = {
   sunday: 0,
@@ -203,15 +204,11 @@ export const buildTaskBehaviorUpdate = (task = {}, action, options = {}) => {
 
   if (action === 'start') {
     return {
-      start_time: behavior.start_time || now.toISOString(),
-      started_at: now.toISOString(),
-      last_started_at: now.toISOString(),
+      ...buildTaskStartMetadata(task, now.toISOString()),
       urgency_score: behavior.urgency_score,
       consecutive_misses: 0,
       missed_count: behavior.missed_count,
       delayed_count: behavior.delayed_count,
-      status: 'active',
-      updatedAt: now.toISOString(),
     };
   }
 
@@ -455,32 +452,34 @@ export const updateEstimatedDuration = (task = {}, actualMinutes) => {
   };
 };
 
-export const buildWeeklyAdjustment = ({ tasks = [], sessions = [], previousAdjustment = null } = {}) => {
-  const completedTasks = tasks.filter((task) => task.completed);
-  const completionRate = tasks.length > 0 ? completedTasks.length / tasks.length : 0;
-  const deepWorkMinutes = sessions.reduce((sum, session) => sum + Number(session.duration || 0), 0);
-  const momentum = calculateMomentumScore({ tasks, sessions, deepWorkMinutes, previousScore: previousAdjustment?.momentum_score });
-
-  const workloadFactor = completionRate < 0.6
-    ? 0.8
-    : completionRate < 0.8
-      ? 0.9
-      : 1;
-
-  const difficultyBias = momentum.trend === 'down'
-    ? { high: 0.8, medium: 0.95, low: 1.15 }
-    : momentum.trend === 'up'
-      ? { high: 1.1, medium: 1, low: 0.95 }
-      : { high: 1, medium: 1, low: 1 };
+/**
+ * @deprecated Prefer computeWeeklyReviewMetrics + metricsToWeeklyAdjustment from weeklyReview.js
+ * @param {{ metrics?: import('./weeklyReview.js').WeeklyReviewMetrics }} params
+ */
+export const buildWeeklyAdjustment = ({ metrics } = {}) => {
+  if (metrics) {
+    return {
+      completion_rate: metrics.completionRate,
+      completion_rate_status: metrics.completionRateStatus,
+      momentum_score: metrics.momentumScore,
+      trend: metrics.trend,
+      workload_factor: metrics.workloadFactor,
+      difficulty_bias: metrics.difficultyBias,
+      deep_work_minutes: metrics.deepWorkMinutes,
+      recommended_daily_focus_blocks: metrics.recommendedDailyFocusBlocks,
+      generatedAt: new Date().toISOString(),
+    };
+  }
 
   return {
-    completion_rate: Math.round(completionRate * 100),
-    momentum_score: momentum.momentum_score,
-    trend: momentum.trend,
-    workload_factor: workloadFactor,
-    difficulty_bias: difficultyBias,
-    deep_work_minutes: momentum.deep_work_minutes,
-    recommended_daily_focus_blocks: completionRate < 0.6 ? 3 : completionRate < 0.8 ? 4 : 5,
+    completion_rate: null,
+    completion_rate_status: 'no_planned_tasks',
+    momentum_score: 0,
+    trend: 'stable',
+    workload_factor: 1,
+    difficulty_bias: { high: 1, medium: 1, low: 1 },
+    deep_work_minutes: 0,
+    recommended_daily_focus_blocks: 4,
     generatedAt: new Date().toISOString(),
   };
 };

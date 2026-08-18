@@ -5,9 +5,13 @@ import { AuthProvider, useAuth } from './contexts/AuthContext.jsx';
 import { PomodoroProvider } from './contexts/PomodoroContext.jsx';
 import { ToastProvider } from './contexts/ToastContext.jsx';
 import { AppStateProvider } from './state/appState';
+import { ExecutionProvider } from './contexts/ExecutionContext';
 import Header from './components/Header';
 import Sidebar from './components/Sidebar';
 import GlobalKeyboardShortcuts from './components/GlobalKeyboardShortcuts';
+import ExecutionAssistant from './components/ExecutionAssistant';
+import GlobalFocusHost from './components/GlobalFocusHost';
+import WeeklyReviewReminder from './components/WeeklyReviewReminder';
 import Login from './components/Login';
 import { db } from './firebase/config';
 import { doc, getDoc } from 'firebase/firestore';
@@ -124,6 +128,9 @@ const AppContent = () => {
                 <OnboardingWizard onComplete={() => setShowOnboarding(false)} />
               )}
             </Suspense>
+            <ExecutionAssistant />
+            <GlobalFocusHost />
+            <WeeklyReviewReminder />
         </div>
     );
 };
@@ -154,11 +161,13 @@ const App = () => {
     <AuthProvider>
       <AppStateProvider>
         <PomodoroProvider>
-          <ThemeProvider value={{ isDarkMode, toggleDarkMode }}>
-            <ToastProvider>
-              <AppContent />
-            </ToastProvider>
-          </ThemeProvider>
+          <ExecutionProvider>
+            <ThemeProvider value={{ isDarkMode, toggleDarkMode }}>
+              <ToastProvider>
+                <AppContent />
+              </ToastProvider>
+            </ThemeProvider>
+          </ExecutionProvider>
         </PomodoroProvider>
       </AppStateProvider>
     </AuthProvider>

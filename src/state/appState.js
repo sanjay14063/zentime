@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useMemo, useReducer } from 'react';
 
+/** @typedef {'idle'|'working'|'paused'|'break'|'completed'} ExecutionPhase */
+
 const AppStateContext = createContext(null);
 
 const initialState = {
@@ -10,6 +12,22 @@ const initialState = {
   executionState: {},
   currentTaskId: null,
   nextTaskId: null,
+  session: {
+    phase: /** @type {ExecutionPhase} */ ('idle'),
+    activeTaskId: null,
+    activeBlockId: null,
+    focusOverlayOpen: false,
+  },
+  blockAwareness: {
+    dateKey: null,
+    nowMinutes: 0,
+    currentBlock: null,
+    nextBlock: null,
+    upcomingBreak: null,
+    upcomingCommitment: null,
+  },
+  focusRequest: null,
+  assistantAway: false,
 };
 
 const reducer = (state, action) => {
@@ -28,7 +46,33 @@ const reducer = (state, action) => {
         executionState: action.payload?.executionState || {},
         currentTaskId: action.payload?.currentTaskId || null,
         nextTaskId: action.payload?.nextTaskId || null,
-        activeTask: action.payload?.activeTask || null,
+        activeTask: action.payload?.activeTask ?? state.activeTask,
+      };
+    case 'SET_SESSION':
+      return {
+        ...state,
+        session: {
+          ...state.session,
+          ...(action.payload || {}),
+        },
+      };
+    case 'SET_BLOCK_AWARENESS':
+      return {
+        ...state,
+        blockAwareness: {
+          ...state.blockAwareness,
+          ...(action.payload || {}),
+        },
+      };
+    case 'SET_FOCUS_REQUEST':
+      return {
+        ...state,
+        focusRequest: action.payload ?? null,
+      };
+    case 'SET_ASSISTANT_AWAY':
+      return {
+        ...state,
+        assistantAway: Boolean(action.payload),
       };
     case 'UPDATE_TASK_STATUS': {
       const { id, status, startedAt = null, completedAt = null } = action.payload || {};
@@ -63,3 +107,10 @@ export const useAppState = () => {
   return ctx;
 };
 
+export const EXECUTION_PHASES = Object.freeze({
+  IDLE: 'idle',
+  WORKING: 'working',
+  PAUSED: 'paused',
+  BREAK: 'break',
+  COMPLETED: 'completed',
+});

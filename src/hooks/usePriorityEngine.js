@@ -18,7 +18,7 @@ const tasksSignature = (tasks) =>
   tasks
     .map(
       (t) =>
-        `${t.id}:${t.completed ? 1 : 0}:${t.status}:${t.projectId || ''}:${t.sortOrder ?? ''}:${t.priorityScore ?? ''}`
+        `${t.id}:${t.completed ? 1 : 0}:${t.status}:${t.projectId || ''}:${t.sortOrder ?? ''}:${t.priority ?? ''}:${t.deadline || ''}:${t.difficulty || ''}:${t.priorityScore ?? ''}`
     )
     .join('|');
 

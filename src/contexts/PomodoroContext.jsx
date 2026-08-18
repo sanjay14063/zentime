@@ -217,6 +217,30 @@ const reducer = (state, action) => {
       };
     }
 
+    case 'END_SESSION':
+      return {
+        ...state,
+        isRunning: false,
+        currentSessionType: 'focus',
+        timeRemaining: state.settings.focusDuration,
+        sessionStartedAt: null,
+        lastCompletedSession: state.currentSessionType === 'focus' ? {
+          sessionType: 'focus',
+          completedAt: Date.now(),
+          skipped: true,
+          sessionCount: state.sessionCount,
+        } : null,
+      };
+
+    case 'RETURN_TO_FOCUS_IDLE':
+      return {
+        ...state,
+        isRunning: false,
+        currentSessionType: 'focus',
+        timeRemaining: state.settings.focusDuration,
+        sessionStartedAt: null,
+      };
+
     default:
       return state;
   }
@@ -339,6 +363,8 @@ export const PomodoroProvider = ({ children }) => {
     pauseTimer: () => dispatch({ type: 'PAUSE' }),
     resetTimer: () => dispatch({ type: 'RESET' }),
     skipSession: () => dispatch({ type: 'SKIP_SESSION' }),
+    endSession: () => dispatch({ type: 'END_SESSION' }),
+    returnToFocusIdle: () => dispatch({ type: 'RETURN_TO_FOCUS_IDLE' }),
     setSettings: (settings, options = {}) => dispatch({
       type: 'SET_SETTINGS',
       payload: settings,

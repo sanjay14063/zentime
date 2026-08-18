@@ -1,0 +1,203 @@
+.weekly-review-page {
+  max-width: var(--container-xl);
+  animation: fadeInPlan 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes fadeInPlan {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.weekly-review-page--loading {
+  min-height: 320px;
+}
+
+.weekly-review-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+}
+
+.weekly-review-header {
+  margin-bottom: var(--spacing-6);
+  padding-bottom: var(--spacing-5);
+  border-bottom: 1px solid var(--border-color-strong, var(--border-color));
+}
+
+.weekly-review-header__eyebrow {
+  display: block;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: var(--spacing-2);
+}
+
+.weekly-review-header .page-header__title {
+  margin: 0;
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-tight);
+  color: var(--text-color-dark);
+  line-height: 1.15;
+}
+
+.weekly-review-header .page-header__subtitle {
+  margin: var(--spacing-2) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-color-light);
+}
+
+.weekly-review-notice {
+  margin-bottom: var(--spacing-4);
+  padding: var(--spacing-4) var(--spacing-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-color-strong, var(--border-color));
+  background: var(--surface-card, var(--secondary-bg));
+  box-shadow: var(--shadow-sm);
+}
+
+.weekly-review-notice strong {
+  display: block;
+  font-size: var(--font-size-sm);
+  color: var(--text-color-dark);
+  margin-bottom: var(--spacing-1);
+}
+
+.weekly-review-notice p {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-color-light);
+  line-height: var(--line-height-relaxed);
+}
+
+.weekly-review-notice--due {
+  border-color: var(--primary-tint-border);
+  background: var(--primary-tint);
+}
+
+.weekly-review-notice--complete {
+  border-color: var(--success-tint-border);
+  background: var(--success-tint);
+}
+
+.weekly-review-notice--in_progress {
+  border-color: var(--border-color-strong, var(--border-color));
+}
+
+.weekly-review-alert {
+  margin-bottom: var(--spacing-4);
+}
+
+.weekly-review-adjustment {
+  margin-bottom: var(--spacing-6);
+  padding: var(--spacing-5) var(--spacing-6);
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--primary-color) 8%, var(--surface-card, var(--secondary-bg)));
+  border: 1px solid var(--primary-tint-border);
+  box-shadow: var(--shadow-sm);
+}
+
+.weekly-review-adjustment .type-body-sm {
+  margin: var(--spacing-2) 0 0;
+}
+
+.weekly-review-adjustment .type-caption {
+  margin: var(--spacing-2) 0 0;
+}
+
+.weekly-review-section {
+  margin-bottom: var(--spacing-8);
+}
+
+.weekly-review-section .type-section-title {
+  margin-bottom: var(--spacing-4);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.weekly-review-insights {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}
+
+.weekly-review-insight {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-3);
+  padding: var(--spacing-4) var(--spacing-5);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card, var(--secondary-bg));
+  border: 1px solid var(--border-color-strong, var(--border-color));
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--transition-base), box-shadow var(--transition-base);
+}
+
+.weekly-review-insight:hover {
+  border-color: var(--border-hover);
+}
+
+.weekly-review-insight__icon {
+  flex-shrink: 0;
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  margin-top: 2px;
+}
+
+.weekly-review-insight--success .weekly-review-insight__icon {
+  color: var(--success-color);
+}
+
+.weekly-review-insight--warning .weekly-review-insight__icon {
+  color: var(--warning-color);
+}
+
+.weekly-review-insight--info .weekly-review-insight__icon {
+  color: var(--primary-color);
+}
+
+.weekly-review-insight__text {
+  margin: 0;
+  color: var(--text-color);
+}
+
+.weekly-review-empty {
+  text-align: center;
+  padding: var(--spacing-6);
+}
+
+.weekly-review-empty .type-section-title {
+  margin-bottom: var(--spacing-2);
+}
+
+.weekly-review-submitted {
+  background: var(--success-tint);
+  border-color: var(--success-tint-border);
+}
+
+.weekly-review-submitted .type-body {
+  margin: var(--spacing-2) 0 0;
+  line-height: var(--line-height-relaxed);
+}
+
+.weekly-review-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+}
+
+.weekly-review-form__textarea {
+  min-height: 120px;
+  resize: vertical;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weekly-review-page {
+    animation: none;
+  }
+}

@@ -1,0 +1,46 @@
+.execution-intensity-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: 0.35rem 0.65rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--primary-tint-border);
+  background: var(--primary-tint);
+  color: var(--text-color-dark);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    border-color var(--transition-base),
+    background var(--transition-base),
+    box-shadow var(--transition-base);
+}
+
+.execution-intensity-chip:hover {
+  background: color-mix(in srgb, var(--primary-color) 12%, var(--surface-card, var(--secondary-bg)));
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.execution-intensity-chip:focus-visible {
+  outline: 2px solid var(--input-focus);
+  outline-offset: 2px;
+}
+
+.execution-intensity-chip__icon {
+  width: 14px;
+  height: 14px;
+  color: var(--primary-color);
+  flex-shrink: 0;
+}
+
+.execution-intensity-chip__label {
+  color: var(--text-color-light);
+  font-weight: var(--font-weight-normal);
+}
+
+.execution-intensity-chip__value {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}

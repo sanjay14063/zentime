@@ -1,3 +1,11 @@
+import {
+  captureEstimateMetadataForTask,
+  migrateTaskExecutionMetadata,
+  serializeExecutionMetadata,
+} from './taskExecutionMetadata.js';
+import { normalizeDescription, normalizeSubtasks, serializeSubtasks } from './subtasks.js';
+import { normalizeUserPriority } from './priorityEngine.js';
+
 export const TASK_STATUS = {
   PENDING: 'pending',
   SCHEDULED: 'scheduled',
@@ -22,6 +30,22 @@ export const minutesToTimeString = (minutes = 0) => {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 };
 
+/** Display-only rounding — does not mutate stored schedule values. */
+export const roundMinutesForDisplay = (minutes = 0, step = 15) => {
+  const safe = clamp(Math.floor(minutes), 0, 24 * 60);
+  const rounded = Math.round(safe / step) * step;
+  return clamp(rounded, 0, 24 * 60);
+};
+
+export const formatDisplayTime = (minutes = 0, step = 15) =>
+  minutesToTimeString(roundMinutesForDisplay(minutes, step));
+
+export const formatDisplayTimeRange = (startMinutes, endMinutes, step = 15) => {
+  const start = roundMinutesForDisplay(startMinutes, step);
+  const end = Math.max(start, roundMinutesForDisplay(endMinutes, step));
+  return `${formatDisplayTime(start, step)}–${formatDisplayTime(end, step)}`;
+};
+
 const normalizeTags = (task) => {
   if (Array.isArray(task.tags)) {
     return task.tags.map((t) => String(t).trim()).filter(Boolean);
@@ -38,11 +62,11 @@ export const normalizeTaskFromDb = (task = {}) => {
   const status = task.status || (task.completed ? TASK_STATUS.COMPLETED : TASK_STATUS.PENDING);
   const tags = normalizeTags(task);
 
-  return {
+  const base = {
     ...task,
     id: task.id,
     title: task.title || '',
-    priority: clamp(Number(task.priority ?? task.personalImportance ?? 3), 1, 5),
+    priority: normalizeUserPriority(task.priority ?? task.personalImportance, 3),
     difficulty: ['low', 'medium', 'high'].includes(difficulty) ? difficulty : 'medium',
     estimatedDuration: Number.isFinite(Number(task.estimatedDuration ?? task.estimated_duration))
       ? Number(task.estimatedDuration ?? task.estimated_duration)
@@ -58,34 +82,89 @@ export const normalizeTaskFromDb = (task = {}) => {
         ? Number(task.projectOrder)
         : null,
     tags,
+    description: normalizeDescription(task.description),
+    subtasks: normalizeSubtasks(task.subtasks),
   };
+
+  return migrateTaskExecutionMetadata(base);
 };
 
 export const serializeTaskForDb = (task = {}, userId) => {
   const normalized = normalizeTaskFromDb(task);
+  const isUserProvided = (
+    task.durationSource === 'USER'
+    || task.estimateSource === 'USER'
+    || normalized.estimateSource === 'USER'
+  );
+
+  /** @type {Object} */
+  let estimateMeta;
+
+  if (isUserProvided && Number(normalized.estimatedDuration) > 0) {
+    estimateMeta = {
+      estimatedDuration: normalized.estimatedDuration,
+      estimateSource: 'USER',
+      estimateConfidence: normalized.estimateConfidence ?? 'HIGH',
+      durationSource: 'USER',
+      durationConfidence: normalized.estimateConfidence ?? 'HIGH',
+    };
+  } else if (
+    normalized.estimateSource
+    && normalized.estimateSource !== 'UNKNOWN'
+    && Number(normalized.estimatedDuration) > 0
+  ) {
+    estimateMeta = {
+      estimatedDuration: normalized.estimatedDuration,
+      estimateSource: normalized.estimateSource,
+      estimateConfidence: normalized.estimateConfidence,
+      durationSource: task.durationSource ?? null,
+      durationConfidence: task.durationConfidence ?? normalized.estimateConfidence,
+    };
+  } else {
+    estimateMeta = captureEstimateMetadataForTask({
+      ...normalized,
+      ...task,
+      title: normalized.title,
+      projectId: normalized.projectId,
+    });
+  }
+
+  const executionMeta = serializeExecutionMetadata({
+    ...normalized,
+    ...task,
+    ...estimateMeta,
+    completedAt: normalized.status === TASK_STATUS.COMPLETED
+      ? (task.completedAt || normalized.completedAt || new Date().toISOString())
+      : null,
+    actualDuration: task.actualDuration ?? normalized.actualDuration ?? null,
+    actualStart: task.actualStart ?? normalized.actualStart ?? null,
+    actualEnd: task.actualEnd ?? normalized.actualEnd ?? null,
+    scheduledStart: task.scheduledStart ?? normalized.scheduledStart ?? null,
+    scheduledEnd: task.scheduledEnd ?? normalized.scheduledEnd ?? null,
+  });
+
   return {
     userId: userId || task.userId || '',
     title: normalized.title,
     priority: normalized.priority,
     difficulty: normalized.difficulty,
-    estimatedDuration: Number.isFinite(Number(normalized.estimatedDuration))
-      ? normalized.estimatedDuration
-      : null,
     deadline: normalized.deadline,
     status: normalized.status || TASK_STATUS.PENDING,
     rawInput: normalized.rawInput || null,
     completed: normalized.status === TASK_STATUS.COMPLETED,
-    completedAt: normalized.status === TASK_STATUS.COMPLETED ? (task.completedAt || new Date().toISOString()) : null,
     updatedAt: new Date().toISOString(),
     createdAt: task.createdAt || new Date().toISOString(),
     projectId: task.projectId || null,
     sortOrder: Number.isFinite(Number(task.sortOrder)) ? Number(task.sortOrder) : null,
     tags: Array.isArray(normalized.tags) ? normalized.tags : normalizeTags(task),
+    description: normalized.description || null,
+    subtasks: serializeSubtasks(normalized.subtasks),
     priorityScore: Number(task.priorityScore || 0),
     urgencyScore: Number(task.urgencyScore || task.urgency_score || 0),
     missed_count: Number(task.missed_count || 0),
     delayed_count: Number(task.delayed_count || 0),
     consecutive_misses: Number(task.consecutive_misses || 0),
+    ...executionMeta,
   };
 };
 

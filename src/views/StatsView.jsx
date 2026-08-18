@@ -9,6 +9,11 @@ import {
   loadPreviousMomentumScore,
   saveMomentumScore,
 } from '../services/taskBehaviorEngine';
+import {
+  computeProjectTime,
+  formatFocusHoursLabel,
+  normalizeSessionDurationMinutes,
+} from '../services/focusSessionMetrics';
 import './StatsView.css';
 
 const computeStreak = (sessions) => {
@@ -32,24 +37,10 @@ const computeStreak = (sessions) => {
   return streak;
 };
 
-const computeProjectTime = (sessions, tasks) => {
-  const taskProject = new Map(tasks.map((t) => [t.id, t.projectId || t.project || 'General']));
-  const byProject = {};
-  sessions
-    .filter((s) => s.completed !== false && !s.skipped)
-    .forEach((s) => {
-      const project = taskProject.get(s.taskId) || 'General';
-      byProject[project] = (byProject[project] || 0) + Number(s.duration || 25);
-    });
-  return Object.entries(byProject)
-    .sort(([, a], [, b]) => b - a)
-    .slice(0, 5)
-    .map(([name, minutes]) => ({ name, minutes }));
-};
-
 const StatsView = () => {
   const [currentUser, setCurrentUser] = useState(null);
   const [tasks, setTasks] = useState([]);
+  const [projects, setProjects] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -58,6 +49,7 @@ const StatsView = () => {
   useEffect(() => {
     if (!currentUser) {
       setTasks([]);
+      setProjects([]);
       setSessions([]);
       setLoading(false);
       return undefined;
@@ -65,9 +57,10 @@ const StatsView = () => {
 
     setLoading(true);
     let tasksReady = false;
+    let projectsReady = false;
     let sessionsReady = false;
     const markReady = () => {
-      if (tasksReady && sessionsReady) setLoading(false);
+      if (tasksReady && projectsReady && sessionsReady) setLoading(false);
     };
 
     const unsubTasks = onSnapshot(
@@ -75,6 +68,15 @@ const StatsView = () => {
       (snapshot) => {
         setTasks(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
         tasksReady = true;
+        markReady();
+      }
+    );
+
+    const unsubProjects = onSnapshot(
+      query(collection(db, 'projects'), where('userId', '==', currentUser.uid)),
+      (snapshot) => {
+        setProjects(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
+        projectsReady = true;
         markReady();
       }
     );
@@ -90,6 +92,7 @@ const StatsView = () => {
 
     return () => {
       unsubTasks();
+      unsubProjects();
       unsubSessions();
     };
   }, [currentUser]);
@@ -104,8 +107,16 @@ const StatsView = () => {
     return summary;
   }, [tasks, sessions, currentUser]);
 
+  const projectMap = useMemo(
+    () => new Map(projects.map((p) => [p.id, p])),
+    [projects],
+  );
+
   const streak = useMemo(() => computeStreak(sessions), [sessions]);
-  const projectTime = useMemo(() => computeProjectTime(sessions, tasks), [sessions, tasks]);
+  const projectTime = useMemo(
+    () => computeProjectTime(sessions, tasks, projectMap),
+    [sessions, tasks, projectMap],
+  );
   const maxProjectMinutes = Math.max(1, ...projectTime.map((p) => p.minutes));
 
   const weekMinutes = useMemo(() => {
@@ -115,7 +126,10 @@ const StatsView = () => {
       weekAgo.setDate(weekAgo.getDate() - 7);
       return d >= weekAgo && s.completed !== false && !s.skipped;
     });
-    return weekSessions.reduce((sum, s) => sum + Number(s.duration || 25), 0);
+    return weekSessions.reduce(
+      (sum, s) => sum + normalizeSessionDurationMinutes(s),
+      0,
+    );
   }, [sessions]);
 
   const completionRate = useMemo(() => {
@@ -231,7 +245,7 @@ const StatsView = () => {
           <p className="stats-section__desc">Where your focus goes</p>
           <div className="stats-projects">
             {projectTime.map((project) => (
-              <div key={project.name} className="stats-project-row">
+              <div key={project.id} className="stats-project-row">
                 <span className="stats-project-row__name">{project.name}</span>
                 <div className="stats-project-row__bar-wrap">
                   <div
@@ -239,7 +253,7 @@ const StatsView = () => {
                     style={{ width: `${(project.minutes / maxProjectMinutes) * 100}%` }}
                   />
                 </div>
-                <span className="stats-project-row__time">{Math.round(project.minutes / 60)}h</span>
+                <span className="stats-project-row__time">{formatFocusHoursLabel(project.minutes)}</span>
               </div>
             ))}
           </div>

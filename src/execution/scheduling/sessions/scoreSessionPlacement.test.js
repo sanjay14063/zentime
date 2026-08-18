@@ -1,0 +1,203 @@
+import { describe, expect, it } from 'vitest';
+
+import { DEFAULT_SCHEDULING_CONFIG, resolveSchedulingConfig } from '../../config/schedulingConfig.js';
+import {
+  enumerateSessionStarts,
+  fragmentsAfterPlacement,
+  scoreSessionPlacement,
+} from './scoreSessionPlacement.js';
+import { candidateSessionStarts, selectSessionSlot } from './planDaySessions.js';
+import { parsePeakRanges } from '../slotQuality.js';
+
+const config = resolveSchedulingConfig();
+
+describe('enumerateSessionStarts', () => {
+  it('offers every grid position in a long window, not just the edges', () => {
+    const window = { dateKey: '2026-08-05', startMinutes: 8 * 60, endMinutes: 18 * 60 };
+    const starts = enumerateSessionStarts({ window, config });
+
+    expect(starts.length).toBeGreaterThan(10);
+    expect(starts[0]).toBe(window.startMinutes);
+    expect(starts).toContain(12 * 60);
+    expect(starts).toContain(14 * 60);
+    expect(starts[starts.length - 1]).toBeLessThanOrEqual(window.endMinutes - config.fill.minTaskMinutes);
+  });
+
+  it('matches candidateSessionStarts export', () => {
+    const window = { dateKey: '2026-08-05', startMinutes: 480, endMinutes: 1020 };
+    const peakRanges = parsePeakRanges(['09:00-12:00']);
+
+    expect(candidateSessionStarts({ window, config, peakRanges }))
+      .toEqual(enumerateSessionStarts({ window, config, peakRanges }));
+  });
+});
+
+describe('scoreSessionPlacement', () => {
+  const window = { dateKey: '2026-08-05', startMinutes: 8 * 60, endMinutes: 18 * 60 };
+
+  it('prefers a balanced start over one that leaves a multi-hour hole', () => {
+    const sessionMinutes = 90;
+    const common = {
+      window,
+      sessionMinutes,
+      slotQuality: 70,
+      energyFit: 70,
+      config,
+      poolMinutes: 240,
+      remainingCapacity: 300,
+    };
+
+    const edge = scoreSessionPlacement({ ...common, startMinutes: 8 * 60 });
+    const middle = scoreSessionPlacement({ ...common, startMinutes: 11 * 60 + 15 });
+
+    expect(middle.total).toBeGreaterThan(edge.total);
+    expect(middle.gap).toBeGreaterThan(edge.gap);
+  });
+
+  it('scores edge placement worse when it strands most of the window unused', () => {
+    const sessionMinutes = 45;
+    const edge = scoreSessionPlacement({
+      window,
+      startMinutes: window.startMinutes,
+      sessionMinutes,
+      slotQuality: 60,
+      energyFit: 60,
+      config,
+      poolMinutes: 180,
+      remainingCapacity: 200,
+    });
+    const distributed = scoreSessionPlacement({
+      window,
+      startMinutes: 10 * 60,
+      sessionMinutes,
+      slotQuality: 60,
+      energyFit: 60,
+      config,
+      poolMinutes: 180,
+      remainingCapacity: 200,
+    });
+
+    const edgeFragments = fragmentsAfterPlacement(
+      window,
+      window.startMinutes - config.recovery.micro.minMinutes,
+      window.startMinutes + sessionMinutes + config.recovery.micro.minMinutes,
+      config.fill.minTaskMinutes
+    );
+    const distributedFragments = fragmentsAfterPlacement(
+      window,
+      10 * 60 - config.recovery.micro.minMinutes,
+      10 * 60 + sessionMinutes + config.recovery.micro.minMinutes,
+      config.fill.minTaskMinutes
+    );
+
+    expect(Math.max(...edgeFragments.map((f) => f.minutes)))
+      .toBeGreaterThan(Math.max(...distributedFragments.map((f) => f.minutes)));
+    expect(distributed.total).toBeGreaterThan(edge.total);
+  });
+});
+
+describe('selectSessionSlot', () => {
+  const peakRanges = parsePeakRanges(['09:00-12:00', '14:00-17:00']);
+  const slotOptions = {
+    peakHourRanges: ['09:00-12:00', '14:00-17:00'],
+    energyProfiles: [],
+    executionWindowProfiles: [],
+    workingHoursEnd: 20 * 60,
+    dateKey: '2026-08-05',
+  };
+
+  const pool = [
+    {
+      task: { id: 'a', title: 'Deep work', projectId: 'p1', status: 'pending' },
+      duration: 90,
+      segmentIndex: 0,
+      segmentTotal: 1,
+      energy: 'high',
+      priorityScore: 80,
+    },
+    {
+      task: { id: 'b', title: 'More work', projectId: 'p1', status: 'pending' },
+      duration: 90,
+      segmentIndex: 0,
+      segmentTotal: 1,
+      energy: 'high',
+      priorityScore: 70,
+    },
+  ];
+
+  it('does not always pick the earliest feasible start in a long window', () => {
+    const windows = [{ dateKey: '2026-08-05', startMinutes: 8 * 60, endMinutes: 18 * 60 }];
+
+    const slot = selectSessionSlot({
+      windows,
+      pool,
+      config,
+      slotOptions,
+      peakRanges,
+      remainingCapacity: 400,
+      relaxEnergy: false,
+      dateKey: '2026-08-05',
+      dayPlannedMinutes: 0,
+      dayTargetMinutes: 400,
+    });
+
+    expect(slot).not.toBeNull();
+    expect(slot.startMinutes).toBeGreaterThan(windows[0].startMinutes);
+  });
+
+  it('breaks score ties by preferring placements that leave less idle gap', () => {
+    const windows = [{ dateKey: '2026-08-05', startMinutes: 8 * 60, endMinutes: 18 * 60 }];
+    const adminPool = [
+      {
+        task: { id: 'x', title: 'Admin', status: 'pending' },
+        duration: 45,
+        segmentIndex: 0,
+        segmentTotal: 1,
+        energy: 'low',
+        priorityScore: 50,
+      },
+      {
+        task: { id: 'y', title: 'More admin', status: 'pending' },
+        duration: 45,
+        segmentIndex: 0,
+        segmentTotal: 1,
+        energy: 'low',
+        priorityScore: 40,
+      },
+    ];
+
+    const flatConfig = resolveSchedulingConfig({
+      session: {
+        startSelection: {
+          seekPeakWindows: false,
+          qualityWeight: 1,
+          densityWeight: 0,
+          flexibilityWeight: 0,
+          gapPenaltyWeight: 0,
+        },
+      },
+    });
+
+    const slot = selectSessionSlot({
+      windows,
+      pool: adminPool,
+      config: flatConfig,
+      slotOptions: { ...slotOptions, peakHourRanges: [] },
+      peakRanges: [],
+      remainingCapacity: 300,
+      relaxEnergy: true,
+      dateKey: '2026-08-05',
+    });
+
+    expect(slot).not.toBeNull();
+    expect(slot.startMinutes).toBeGreaterThan(windows[0].startMinutes);
+  });
+});
+
+describe('startSelection config', () => {
+  it('defaults delay penalty to zero and weights gap reduction', () => {
+    expect(DEFAULT_SCHEDULING_CONFIG.session.startSelection.delayPenaltyPerHour).toBe(0);
+    expect(DEFAULT_SCHEDULING_CONFIG.session.startSelection.gapPenaltyWeight).toBeGreaterThan(0);
+    expect(DEFAULT_SCHEDULING_CONFIG.session.startSelection.densityWeight).toBeGreaterThan(0);
+  });
+});

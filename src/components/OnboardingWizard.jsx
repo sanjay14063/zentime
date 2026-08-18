@@ -12,6 +12,8 @@ import { db, auth } from '../firebase/config';
 import { collection, addDoc, doc, setDoc } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { createRecurringAnchor } from '../services/dataModels';
+import { saveSchedulingPreferences, loadSchedulingPreferences } from '../services/schedulingPreferences';
+import ExecutionIntensitySelector from './ExecutionIntensitySelector';
 
 const OnboardingWizard = ({ onComplete }) => {
   const [currentStep, setCurrentStep] = useState(0);
@@ -22,6 +24,9 @@ const OnboardingWizard = ({ onComplete }) => {
   const [newAnchorStartTime, setNewAnchorStartTime] = useState('09:00');
   const [newAnchorEndTime, setNewAnchorEndTime] = useState('10:00');
   const [newAnchorDays, setNewAnchorDays] = useState([1, 2, 3, 4, 5]);
+  const [executionIntensity, setExecutionIntensity] = useState(
+    () => loadSchedulingPreferences().executionIntensity ?? 'PRODUCTIVE',
+  );
 
   const commitmentTemplates = [
     { title: 'Work', type: 'work', startTime: '09:00', endTime: '17:00', daysOfWeek: [1, 2, 3, 4, 5] },
@@ -91,6 +96,11 @@ const OnboardingWizard = ({ onComplete }) => {
       await setDoc(doc(db, 'user_preferences', currentUser.uid), {
         onboardingCompleted: true,
         onboardingCompletedAt: new Date().toISOString(),
+      });
+
+      saveSchedulingPreferences({
+        ...loadSchedulingPreferences(),
+        executionIntensity,
       });
 
       onComplete();
@@ -292,6 +302,25 @@ const OnboardingWizard = ({ onComplete }) => {
               </div>
             </div>
           )}
+        </div>
+      ),
+    },
+    {
+      title: 'Execution intensity',
+      content: (
+        <div style={{ padding: 'var(--spacing-2) 0' }}>
+          <p style={{
+            margin: '0 0 var(--spacing-4) 0',
+            fontSize: 13,
+            color: 'var(--text-color-light)',
+            lineHeight: 1.5,
+          }}>
+            Controls how aggressively ZenTime plans your available time. You can change this anytime in Settings.
+          </p>
+          <ExecutionIntensitySelector
+            value={executionIntensity}
+            onChange={setExecutionIntensity}
+          />
         </div>
       ),
     },

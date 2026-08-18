@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { usePriorityEngine } from '../hooks/usePriorityEngine';
 import { getCurrentEnergy } from '../services/energyAwareness';
-import { db, auth } from '../firebase/config';
+import { auth, db } from '../firebase/config';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import Pomodoro from '../components/Pomodoro';
@@ -11,6 +11,11 @@ import ZenForecast from '../components/ZenForecast';
 import { HiLightningBolt, HiCheckCircle, HiClock, HiSparkles, HiArrowRight } from 'react-icons/hi';
 import { buildZenForecast } from '../services/zenForecast';
 import { usePomodoro } from '../contexts/PomodoroContext';
+import { useExecution } from '../contexts/ExecutionContext';
+import {
+  getForecastCommitmentsFromTimetable,
+  getUpcomingFromTimetable,
+} from '../services/upcomingSchedule';
 import './HomeView.css';
 
 // Daily Zen quotes
@@ -31,7 +36,7 @@ const HomeView = () => {
   const [currentUser, setCurrentUser] = useState(null);
   const [energyCheckIns, setEnergyCheckIns] = useState([]);
   const [dailyQuote, setDailyQuote] = useState('');
-  const [upcomingCommitments, setUpcomingCommitments] = useState([]);
+  const { timetableWithCalendar } = useExecution();
 
   // Get current energy
   const currentEnergy = getCurrentEnergy(energyCheckIns);
@@ -77,31 +82,15 @@ const HomeView = () => {
     }
   }, [currentUser]);
 
-  // Fetch upcoming commitments
-  useEffect(() => {
-    if (currentUser) {
-      const commitmentsRef = collection(db, 'commitments');
-      const q = query(commitmentsRef, where('userId', '==', currentUser.uid));
-      
-      const unsubscribe = onSnapshot(q, (snapshot) => {
-        const fetched = snapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        }))
-        .filter(c => {
-          const start = new Date(c.start);
-          const now = new Date();
-          return start >= now;
-        })
-        .sort((a, b) => new Date(a.start) - new Date(b.start))
-        .slice(0, 3);
-        
-        setUpcomingCommitments(fetched);
-      });
-      
-      return () => unsubscribe();
-    }
-  }, [currentUser]);
+  const upcomingItems = useMemo(
+    () => getUpcomingFromTimetable(timetableWithCalendar, { now: new Date(), limit: 3 }),
+    [timetableWithCalendar],
+  );
+
+  const forecastCommitments = useMemo(
+    () => getForecastCommitmentsFromTimetable(timetableWithCalendar, new Date()),
+    [timetableWithCalendar],
+  );
 
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -110,16 +99,11 @@ const HomeView = () => {
     return 'Good Evening';
   };
 
-  const formatTime = (dateString) => {
-    const date = new Date(dateString);
-    return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-  };
-
   const forecast = buildZenForecast({
     currentEnergy,
     tasks,
     nextTask,
-    commitments: upcomingCommitments,
+    commitments: forecastCommitments,
     now: new Date(),
   });
 
@@ -160,32 +144,19 @@ const HomeView = () => {
               <HiLightningBolt style={{ color: 'var(--primary-color)' }} />
               Quick Start
             </h3>
-            <HiArrowRight style={{ color: 'var(--text-muted)', fontSize: '18px' }} />
+            <HiArrowRight className="dashboard-widget__arrow" />
           </div>
           <div onClick={(e) => e.stopPropagation()}>
             <Pomodoro compact />
           </div>
           {isRunning && (
-            <p style={{ marginTop: 'var(--spacing-2)', fontSize: '12px', color: 'var(--success-color)', fontWeight: 600 }}>
+            <p className="dashboard-widget__session-status">
               Session running · {currentSessionType} · {Math.floor(timeRemaining / 60)}:{String(timeRemaining % 60).padStart(2, '0')}
             </p>
           )}
           {nextTask && (
-            <div style={{
-              marginTop: 'var(--spacing-4)',
-              padding: 'var(--spacing-3)',
-              backgroundColor: 'rgba(35, 131, 226, 0.1)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid rgba(35, 131, 226, 0.2)',
-            }}>
-              <p style={{
-                fontSize: '13px',
-                color: 'var(--text-color)',
-                margin: 0,
-                fontWeight: 500,
-              }}>
-                Next: {nextTask.task.title}
-              </p>
+            <div className="dashboard-widget__next-hint">
+              <p>Next: {nextTask.task.title}</p>
             </div>
           )}
         </motion.div>
@@ -196,113 +167,43 @@ const HomeView = () => {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
           className="dashboard-widget tasks-widget"
-          style={{
-            backgroundColor: 'var(--secondary-bg)',
-            borderRadius: 'var(--radius-xl)',
-            padding: 'var(--spacing-6)',
-            border: '1px solid var(--border-color)',
-            boxShadow: 'var(--shadow-sm)',
-            transition: 'all var(--transition-base)',
-            cursor: 'pointer',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.boxShadow = 'var(--shadow-md)';
-            e.currentTarget.style.transform = 'translateY(-2px)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.boxShadow = 'var(--shadow-sm)';
-            e.currentTarget.style.transform = 'translateY(0)';
-          }}
           onClick={() => navigate('/tasks')}
         >
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 'var(--spacing-4)',
-            paddingBottom: 'var(--spacing-4)',
-            borderBottom: '1px solid var(--border-color)',
-          }}>
-            <h3 style={{
-              fontSize: '20px',
-              fontWeight: 600,
-              color: 'var(--text-color-dark)',
-              margin: 0,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--spacing-2)',
-            }}>
+          <div className="dashboard-widget__header">
+            <h3>
               <HiCheckCircle style={{ color: 'var(--primary-color)' }} />
               Today's Focus
             </h3>
-            <HiArrowRight style={{ color: 'var(--text-color-light)', fontSize: '20px' }} />
+            <HiArrowRight className="dashboard-widget__arrow" />
           </div>
           
           {priorityLoading ? (
-            <div style={{
-              padding: 'var(--spacing-8)',
-              textAlign: 'center',
-              color: 'var(--text-color-light)',
-            }}>
+            <div className="dashboard-widget__empty">
               Loading tasks...
             </div>
           ) : todayFocusTasks.length > 0 ? (
-            <div style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 'var(--spacing-3)',
-            }}>
+            <div className="dashboard-widget__list">
               {todayFocusTasks.map((task, index) => (
                 <motion.div
                   key={task.id}
                   initial={{ opacity: 0, x: -10 }}
                   animate={{ opacity: 1, x: 0 }}
                   transition={{ delay: 0.3 + index * 0.1 }}
-                  style={{
-                    padding: 'var(--spacing-3)',
-                    backgroundColor: 'var(--bg-color)',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--border-color)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 'var(--spacing-3)',
-                  }}
+                  className="dashboard-widget__list-item"
                 >
-                  <div style={{
-                    width: '8px',
-                    height: '8px',
-                    borderRadius: '50%',
-                    backgroundColor: index === 0 ? 'var(--primary-color)' : 'var(--text-color-light)',
-                  }} />
+                  <div className={`dashboard-widget__list-item-dot ${index === 0 ? 'dashboard-widget__list-item-dot--primary' : 'dashboard-widget__list-item-dot--muted'}`} />
                   <div style={{ flex: 1 }}>
-                    <p style={{
-                      fontSize: '14px',
-                      fontWeight: 500,
-                      color: 'var(--text-color-dark)',
-                      margin: 0,
-                    }}>
-                      {task.title}
-                    </p>
+                    <p className="dashboard-widget__list-item-title">{task.title}</p>
                     {task.outcome && (
-                      <p style={{
-                        fontSize: '12px',
-                        color: 'var(--text-color-light)',
-                        margin: 'var(--spacing-1) 0 0 0',
-                      }}>
-                        {task.outcome}
-                      </p>
+                      <p className="dashboard-widget__list-item-meta">{task.outcome}</p>
                     )}
                   </div>
                 </motion.div>
               ))}
             </div>
           ) : (
-            <div style={{
-              padding: 'var(--spacing-8)',
-              textAlign: 'center',
-              color: 'var(--text-color-light)',
-            }}>
-              <p style={{ margin: 0 }}>No tasks yet. Add one to get started!</p>
+            <div className="dashboard-widget__empty">
+              <p>No tasks yet. Add one to get started!</p>
             </div>
           )}
         </motion.div>
@@ -313,89 +214,28 @@ const HomeView = () => {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.3 }}
           className="dashboard-widget timetable-widget"
-          style={{
-            backgroundColor: 'var(--secondary-bg)',
-            borderRadius: 'var(--radius-xl)',
-            padding: 'var(--spacing-6)',
-            border: '1px solid var(--border-color)',
-            boxShadow: 'var(--shadow-sm)',
-            transition: 'all var(--transition-base)',
-            cursor: 'pointer',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.boxShadow = 'var(--shadow-md)';
-            e.currentTarget.style.transform = 'translateY(-2px)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.boxShadow = 'var(--shadow-sm)';
-            e.currentTarget.style.transform = 'translateY(0)';
-          }}
-          onClick={() => navigate('/timetable')}
+          onClick={() => navigate('/plan')}
         >
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 'var(--spacing-4)',
-            paddingBottom: 'var(--spacing-4)',
-            borderBottom: '1px solid var(--border-color)',
-          }}>
-            <h3 style={{
-              fontSize: '20px',
-              fontWeight: 600,
-              color: 'var(--text-color-dark)',
-              margin: 0,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--spacing-2)',
-            }}>
+          <div className="dashboard-widget__header">
+            <h3>
               <HiClock style={{ color: 'var(--primary-color)' }} />
               Upcoming
             </h3>
-            <HiArrowRight style={{ color: 'var(--text-color-light)', fontSize: '20px' }} />
+            <HiArrowRight className="dashboard-widget__arrow" />
           </div>
-          
-          {upcomingCommitments.length > 0 ? (
-            <div style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 'var(--spacing-3)',
-            }}>
-              {upcomingCommitments.map((commitment, index) => (
-                <div
-                  key={commitment.id}
-                  style={{
-                    padding: 'var(--spacing-3)',
-                    backgroundColor: 'var(--bg-color)',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--border-color)',
-                  }}
-                >
-                  <p style={{
-                    fontSize: '14px',
-                    fontWeight: 500,
-                    color: 'var(--text-color-dark)',
-                    margin: '0 0 var(--spacing-1) 0',
-                  }}>
-                    {commitment.title}
-                  </p>
-                  <p style={{
-                    fontSize: '12px',
-                    color: 'var(--text-color-light)',
-                    margin: 0,
-                  }}>
-                    {formatTime(commitment.start)}
-                  </p>
+
+          {upcomingItems.length > 0 ? (
+            <div className="dashboard-widget__list">
+              {upcomingItems.map((item) => (
+                <div key={item.id} className="dashboard-widget__list-item" style={{ display: 'block' }}>
+                  <p className="dashboard-widget__event-title">{item.title}</p>
+                  <p className="dashboard-widget__event-time">{item.kind} · {item.time}</p>
                 </div>
               ))}
             </div>
           ) : (
-            <div style={{
-              padding: 'var(--spacing-8)',
-              textAlign: 'center',
-              color: 'var(--text-color-light)',
-            }}>
-              <p style={{ margin: 0 }}>No upcoming events scheduled.</p>
+            <div className="dashboard-widget__empty">
+              <p>Nothing else scheduled for the rest of today.</p>
             </div>
           )}
         </motion.div>
@@ -406,62 +246,15 @@ const HomeView = () => {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.4 }}
           className="dashboard-widget affirmation-widget"
-          style={{
-            backgroundColor: 'var(--secondary-bg)',
-            borderRadius: 'var(--radius-xl)',
-            padding: 'var(--spacing-6)',
-            border: '1px solid var(--border-color)',
-            boxShadow: 'var(--shadow-sm)',
-            transition: 'all var(--transition-base)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'center',
-            minHeight: '200px',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.boxShadow = 'var(--shadow-md)';
-            e.currentTarget.style.transform = 'translateY(-2px)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.boxShadow = 'var(--shadow-sm)';
-            e.currentTarget.style.transform = 'translateY(0)';
-          }}
         >
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 'var(--spacing-2)',
-            marginBottom: 'var(--spacing-4)',
-            paddingBottom: 'var(--spacing-4)',
-            borderBottom: '1px solid var(--border-color)',
-          }}>
-            <HiSparkles style={{ color: 'var(--primary-color)', fontSize: '24px' }} />
-            <h3 style={{
-              fontSize: '20px',
-              fontWeight: 600,
-              color: 'var(--text-color-dark)',
-              margin: 0,
-            }}>
+          <div className="dashboard-widget__header">
+            <h3>
+              <HiSparkles style={{ color: 'var(--primary-color)' }} />
               Daily Zen
             </h3>
           </div>
-          <div style={{
-            flex: 1,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            textAlign: 'center',
-          }}>
-            <p style={{
-              fontSize: '18px',
-              fontWeight: 500,
-              color: 'var(--text-color-dark)',
-              margin: 0,
-              lineHeight: 1.6,
-              fontStyle: 'italic',
-            }}>
-              "{dailyQuote}"
-            </p>
+          <div className="dashboard-widget__quote">
+            <p>&ldquo;{dailyQuote}&rdquo;</p>
           </div>
         </motion.div>
       </div>

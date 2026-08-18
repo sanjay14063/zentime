@@ -23,7 +23,12 @@ export default defineConfig([
       },
     },
     rules: {
-      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
+      'no-unused-vars': ['error', {
+        varsIgnorePattern: '^[A-Z_]',
+        // Optimization passes share one signature so the runner can call them
+        // interchangeably; `_name` marks a parameter that pass doesn't need.
+        argsIgnorePattern: '^_',
+      }],
     },
   },
 ])

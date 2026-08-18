@@ -10,8 +10,21 @@ const formatTime = (seconds) => {
 };
 
 const RING_RADIUS = 130;
+const EXECUTION_RING_RADIUS = 108;
+const WORKSPACE_RING_RADIUS = 122;
 
-const Pomodoro = ({ settings = {}, currentTaskTitle = null, compact = false }) => {
+const Pomodoro = ({
+  settings = {},
+  currentTaskTitle = null,
+  compact = false,
+  variant = null,
+  showTaskTitle = true,
+  showControls = true,
+  showFooter = true,
+  showModeIndicator = true,
+}) => {
+  const isExecution = variant === 'execution';
+  const isWorkspace = variant === 'workspace';
   const {
     isRunning,
     currentSessionType,
@@ -41,9 +54,11 @@ const Pomodoro = ({ settings = {}, currentTaskTitle = null, compact = false }) =
       soundEnabled: settings.soundEnabled ?? true,
     };
     if (Object.keys(settings).length > 0) {
-      setSettings(mappedSettings, { syncTimeRemaining: !isRunning });
+      setSettings(mappedSettings, {
+        syncTimeRemaining: !isRunning && currentSessionType === 'focus',
+      });
     }
-  }, [settings, setSettings, isRunning]);
+  }, [settings, setSettings, isRunning, currentSessionType]);
 
   useEffect(() => {
     if (!lastCompletedSession?.completedAt || lastToastRef.current === lastCompletedSession.completedAt) return;
@@ -64,8 +79,8 @@ const Pomodoro = ({ settings = {}, currentTaskTitle = null, compact = false }) =
       : globalSettings.longBreakDuration;
 
   const progress = totalTime > 0 ? ((totalTime - timeRemaining) / totalTime) : 0;
-  const ringSize = compact ? 160 : 280;
-  const ringRadius = compact ? 72 : RING_RADIUS;
+  const ringSize = compact ? 160 : isWorkspace ? 272 : isExecution ? 240 : 280;
+  const ringRadius = compact ? 72 : isWorkspace ? WORKSPACE_RING_RADIUS : isExecution ? EXECUTION_RING_RADIUS : RING_RADIUS;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const strokeOffset = ringCircumference * (1 - progress);
 
@@ -89,23 +104,16 @@ const Pomodoro = ({ settings = {}, currentTaskTitle = null, compact = false }) =
   const isBreak = currentSessionType !== 'focus';
 
   return (
-    <div className={`pomodoro-container${isBreak ? ' pomodoro-container--break' : ' pomodoro-container--focus'}${compact ? ' pomodoro-container--compact' : ''}`}>
-      <div className="mode-indicator">
-        <span className={`mode-badge ${currentSessionType}`}>{getModeLabel()}</span>
-        <span className="completed-count">#{sessionCount}</span>
-      </div>
+    <div className={`pomodoro-container${isBreak ? ' pomodoro-container--break' : ' pomodoro-container--focus'}${compact ? ' pomodoro-container--compact' : ''}${isExecution ? ' pomodoro-container--execution' : ''}${isWorkspace ? ' pomodoro-container--workspace' : ''}`}>
+      {showModeIndicator && (
+        <div className="mode-indicator">
+          <span className={`mode-badge ${currentSessionType}`}>{getModeLabel()}</span>
+          <span className="completed-count">#{sessionCount}</span>
+        </div>
+      )}
 
-      {currentTaskTitle && currentSessionType === 'focus' && (
-        <p style={{
-          fontSize: 'var(--font-size-sm)',
-          color: 'var(--text-muted)',
-          margin: '0 0 var(--spacing-6)',
-          maxWidth: 320,
-          marginLeft: 'auto',
-          marginRight: 'auto',
-        }}>
-          {currentTaskTitle}
-        </p>
+      {showTaskTitle && currentTaskTitle && currentSessionType === 'focus' && (
+        <p className="pomodoro-task-title">{currentTaskTitle}</p>
       )}
 
       <div
@@ -134,33 +142,37 @@ const Pomodoro = ({ settings = {}, currentTaskTitle = null, compact = false }) =
         </div>
       </div>
 
-      <div className="controls">
-        <button
-          className={`control-btn ${isRunning ? 'pause' : 'start'}`}
-          onClick={isRunning ? pauseTimer : () => {
-            showToast('Focus started', { soundEvent: 'timer_start', duration: 1500 });
-            startTimer();
-          }}
-          type="button"
-        >
-          {isRunning ? 'Pause' : 'Start'}
-        </button>
-        {!isRunning && timeRemaining === totalTime && currentSessionType === 'focus' && (
-          <button type="button" className="control-btn reset" onClick={() => {
-            showToast('5-minute sprint', { soundEvent: 'timer_start', duration: 1500 });
-            quickStartFocus(5 * 60);
-          }}>
-            5 min
+      {showControls && (
+        <div className="controls">
+          <button
+            className={`control-btn ${isRunning ? 'pause' : 'start'}`}
+            onClick={isRunning ? pauseTimer : () => {
+              showToast('Focus started', { soundEvent: 'timer_start', duration: 1500 });
+              startTimer();
+            }}
+            type="button"
+          >
+            {isRunning ? 'Pause' : 'Start'}
           </button>
-        )}
-        <button className="control-btn reset" onClick={resetTimer} type="button">Reset</button>
-        <button className="control-btn skip" onClick={skipSession} type="button">Skip</button>
-      </div>
+          {!isRunning && timeRemaining === totalTime && currentSessionType === 'focus' && (
+            <button type="button" className="control-btn reset" onClick={() => {
+              showToast('5-minute sprint', { soundEvent: 'timer_start', duration: 1500 });
+              quickStartFocus(5 * 60);
+            }}>
+              5 min
+            </button>
+          )}
+          <button className="control-btn reset" onClick={resetTimer} type="button">Reset</button>
+          <button className="control-btn skip" onClick={skipSession} type="button">Skip</button>
+        </div>
+      )}
 
-      <div className="timer-info">
-        <span className="timer-info__item">Next: {getNextLabel()}</span>
-        <span className="timer-info__item">{isRunning ? 'Running' : 'Paused'}</span>
-      </div>
+      {showFooter && (
+        <div className="timer-info">
+          <span className="timer-info__item">Next: {getNextLabel()}</span>
+          <span className="timer-info__item">{isRunning ? 'Running' : 'Paused'}</span>
+        </div>
+      )}
     </div>
   );
 };

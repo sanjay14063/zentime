@@ -6,6 +6,7 @@ import {
   parseISO,
   isValid,
 } from 'date-fns';
+import { normalizeSessionDurationMinutes } from './focusSessionMetrics.js';
 
 const toDate = (value) => {
   if (!value) return null;
@@ -22,7 +23,7 @@ export const buildPomodoroAnalytics = (sessions = [], now = new Date()) => {
       ...s,
       _date: toDate(s.createdAt || s.completedAt),
       sessionType: s.sessionType || (s.completed ? 'focus' : 'focus'),
-      duration: Number(s.duration || 25),
+      duration: normalizeSessionDurationMinutes(s),
       completed: s.completed !== false,
     }))
     .filter((s) => s._date);

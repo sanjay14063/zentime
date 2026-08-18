@@ -14,7 +14,7 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { usePriorityEngine } from '../hooks/usePriorityEngine';
-import { getPriorityLabel } from '../services/priorityEngine';
+import { getUserPriorityLabel } from '../services/priorityEngine';
 import { getCurrentEnergy } from '../services/energyAwareness';
 import { db, auth } from '../firebase/config';
 import { collection, query, where, onSnapshot, doc, updateDoc } from 'firebase/firestore';
@@ -23,6 +23,7 @@ import { HiLightningBolt, HiX, HiPlay } from 'react-icons/hi';
 import FocusMode from './FocusMode';
 import TaskStartModal from './TaskStartModal';
 import { buildTaskBehaviorUpdate, saveActionCue } from '../services/taskBehaviorEngine';
+import { buildTaskCompletionMetadata } from '../services/taskExecutionMetadata';
 import { ZENTIME_EVENTS } from '../keyboard/shortcuts';
 import { useAppState } from '../state/appState';
 import { completeTask, skipTask, startTask } from '../services/executionEngine';
@@ -315,7 +316,7 @@ const DecisionButton = () => {
                         fontWeight: 600,
                         color: 'var(--primary-color)',
                       }}>
-                        {getPriorityLabel(nextTask.priorityScore)}
+                        {getUserPriorityLabel(nextTask.task?.priority ?? nextTask.priority)}
                       </span>
                     </div>
                     <div style={{
@@ -332,7 +333,7 @@ const DecisionButton = () => {
                       <span style={{
                         fontSize: '16px',
                         fontWeight: 600,
-                        color: currentEnergy === 'high' ? '#10b981' : currentEnergy === 'medium' ? '#f59e0b' : '#ef4444',
+                        color: 'var(--text-color-dark)',
                         textTransform: 'capitalize',
                       }}>
                         {currentEnergy}
@@ -439,10 +440,7 @@ const DecisionButton = () => {
               dispatch({ type: 'SET_EXECUTION_STATE', payload: completed ? completeTask(task.id) : skipTask(task.id) });
               updateDoc(doc(db, 'tasks', task.id), {
                 ...buildTaskBehaviorUpdate(task, completed ? 'complete' : 'delay', completed ? {} : { delayMinutes: 15 }),
-                completed,
-                status: completed ? 'completed' : 'pending',
-                completedAt: completed ? new Date().toISOString() : null,
-                updatedAt: new Date().toISOString(),
+                ...buildTaskCompletionMetadata(task, { completed }),
               }).catch((error) => console.error('Error completing task:', error));
               showToast(completed ? 'Task complete. Momentum building.' : 'Progress saved.', { duration: 2200 });
             }

@@ -1,0 +1,49 @@
+.task-block-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1200;
+  padding: var(--spacing-4);
+}
+
+.task-block-modal {
+  position: relative;
+  width: min(100%, 420px);
+  padding: var(--spacing-5);
+}
+
+.task-block-modal__close {
+  position: absolute;
+  top: var(--spacing-3);
+  right: var(--spacing-3);
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.task-block-modal__time {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.task-block-modal__title {
+  margin: var(--spacing-2) 0;
+  font-size: var(--font-size-xl);
+}
+
+.task-block-modal__why {
+  margin: 0 0 var(--spacing-3);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.task-block-modal__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  margin-top: var(--spacing-4);
+}

@@ -3,7 +3,9 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { HiPlay, HiPencil, HiTrash, HiCheckCircle } from 'react-icons/hi';
 import { motion } from 'framer-motion';
-import { getPriorityLabel } from '../services/priorityEngine';
+import { getPriorityLabel, getUserPriorityLabel, normalizeUserPriority } from '../services/priorityEngine';
+import { resolveDurationDisplay } from '../services/durationDisplay';
+import { getSubtaskProgress } from '../services/subtasks';
 
 const formatCompletedAt = (iso) => {
   if (!iso) return null;
@@ -21,6 +23,7 @@ const TaskItem = ({
   onEdit,
   onDelete,
   onStartFocusMode,
+  onOpenDetail,
   isDragging = false,
   priorityInfo = null,
   showPriorityExplanation = false,
@@ -64,10 +67,14 @@ const TaskItem = ({
   const deadlineLabel = formatDeadline(
     task.deadline || task.hardDeadline || task.softDeadline
   );
-  const duration = task.estimatedDuration;
+  const durationDisplay = resolveDurationDisplay(task);
   const blocked = isBlocked || task.isBlocked;
   const blockLabel = blockedByTitle || task.blockedByTitle;
   const completedAtLabel = formatCompletedAt(task.completedAt);
+  const subtaskProgress = getSubtaskProgress(task.subtasks);
+  const userPriority = normalizeUserPriority(task.priority, 3);
+  const userPriorityLabel = getUserPriorityLabel(userPriority);
+  const priorityTier = userPriority >= 5 ? 'critical' : userPriority >= 4 ? 'high' : userPriority <= 2 ? 'low' : 'medium';
 
   const rowClass = [
     'zen-task-row',
@@ -99,7 +106,20 @@ const TaskItem = ({
         <div
           className="zen-task-row__title"
           onClick={() => {
-            if (!blocked && !task.completed && !showCompletedMeta) onStartFocusMode?.(task);
+            if (showCompletedMeta || task.completed) return;
+            if (onOpenDetail) {
+              onOpenDetail(task);
+              return;
+            }
+            if (!blocked) onStartFocusMode?.(task);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              if (showCompletedMeta || task.completed) return;
+              if (onOpenDetail) onOpenDetail(task);
+              else if (!blocked) onStartFocusMode?.(task);
+            }
           }}
           role={!task.completed && !showCompletedMeta ? 'button' : undefined}
           tabIndex={!task.completed && !showCompletedMeta ? 0 : undefined}
@@ -114,9 +134,37 @@ const TaskItem = ({
             <span>Blocked until: {blockLabel}</span>
           )}
           {!showCompletedMeta && deadlineLabel && <span>{deadlineLabel}</span>}
-          {!showCompletedMeta && duration != null && <span>{duration}m</span>}
+          {!showCompletedMeta && (
+            <button
+              type="button"
+              className={`zen-duration-chip${durationDisplay.isEstimated ? ' zen-duration-chip--estimated' : ''}`}
+              title={durationDisplay.chipTitle}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit?.();
+              }}
+            >
+              {durationDisplay.chipLabel}
+              {durationDisplay.isEstimated && (
+                <span className="zen-duration-chip__hint">Estimated</span>
+              )}
+            </button>
+          )}
+          {!showCompletedMeta && (
+            <span className={`zen-task-row__priority zen-task-row__priority--${priorityTier}`}>
+              {userPriorityLabel}
+            </span>
+          )}
+          {!showCompletedMeta && subtaskProgress.label && (
+            <span className="zen-task-row__subtask-progress">{subtaskProgress.label}</span>
+          )}
           {!showCompletedMeta && showPriorityExplanation && priorityInfo && Number.isFinite(priorityInfo.priorityScore) && (
-            <span>{getPriorityLabel(priorityInfo.priorityScore)}</span>
+            <span
+              className="zen-task-row__scheduler-score"
+              title="Holistic scheduler score combining deadline, priority, energy, and more"
+            >
+              Score {Math.round(priorityInfo.priorityScore)} · {getPriorityLabel(priorityInfo.priorityScore)}
+            </span>
           )}
         </div>
       </div>

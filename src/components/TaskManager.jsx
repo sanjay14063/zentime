@@ -13,9 +13,10 @@ import {
   verticalListSortingStrategy,
   arrayMove,
 } from '@dnd-kit/sortable';
-import { HiChevronDown, HiChevronRight, HiPlus } from 'react-icons/hi';
+import { HiPlus } from 'react-icons/hi';
 import TaskItem from './TaskItem';
 import TaskForm from './TaskForm';
+import TaskDetailPanel from './TaskDetailPanel';
 import { parseNaturalLanguageTaskInput } from '../services/taskBehaviorEngine';
 import { useToast } from '../contexts/ToastContext';
 import { playSound, SOUND_EVENTS } from '../services/soundEngine';
@@ -31,6 +32,7 @@ const TaskManager = ({
   onDeleteTask,
   onToggleComplete,
   onStartFocusMode,
+  onUpdateTaskFields,
   onReorderTasks,
   allPriorities = [],
   showPriorityExplanations = false,
@@ -48,6 +50,7 @@ const TaskManager = ({
   const [highlightedId, setHighlightedId] = useState(null);
   const [completingId, setCompletingId] = useState(null);
   const [completedExpanded, setCompletedExpanded] = useState(false);
+  const [detailTask, setDetailTask] = useState(null);
   const highlightTimerRef = useRef(null);
   const completingTimerRef = useRef(null);
   const quickInputRef = useRef(null);
@@ -101,6 +104,11 @@ const TaskManager = ({
       }),
     [completedTasks]
   );
+
+  const detailTaskLive = useMemo(() => {
+    if (!detailTask?.id) return null;
+    return [...allActiveTasks, ...completedTasks].find((t) => t.id === detailTask.id) || detailTask;
+  }, [detailTask, allActiveTasks, completedTasks]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
@@ -179,6 +187,7 @@ const TaskManager = ({
         onEdit={() => setEditingTask(task)}
         onDelete={onDeleteTask}
         onStartFocusMode={onStartFocusMode}
+        onOpenDetail={setDetailTask}
         priorityInfo={priorityInfo}
         showPriorityExplanation={showPriorityExplanations}
         isBlocked={priorityInfo?.blocked || task.isBlocked}
@@ -196,6 +205,7 @@ const TaskManager = ({
       onToggleComplete={handleToggleComplete}
       onEdit={() => setEditingTask(task)}
       onDelete={onDeleteTask}
+      onOpenDetail={setDetailTask}
       showCompletedMeta
     />
   );
@@ -254,12 +264,9 @@ const TaskManager = ({
             onClick={() => setCompletedExpanded((v) => !v)}
             aria-expanded={completedExpanded}
           >
-            {completedExpanded ? (
-              <HiChevronDown className="icon icon-sm" />
-            ) : (
-              <HiChevronRight className="icon icon-sm" />
-            )}
-            Completed ({sortedCompleted.length})
+            <span className="task-completed-section__label">
+              Completed · {sortedCompleted.length} {completedExpanded ? '▾' : '▸'}
+            </span>
           </button>
           <AnimatePresence initial={false}>
             {completedExpanded && (
@@ -303,6 +310,18 @@ const TaskManager = ({
           projects={projects}
           onCreateProject={onCreateProject}
           defaultProjectId={editingTask.projectId || defaultProjectId}
+        />
+      )}
+
+      {detailTaskLive && (
+        <TaskDetailPanel
+          task={detailTaskLive}
+          projects={projects}
+          onClose={() => setDetailTask(null)}
+          onUpdateFields={onUpdateTaskFields}
+          onToggleComplete={onToggleComplete}
+          onStartFocus={onStartFocusMode}
+          onDelete={onDeleteTask}
         />
       )}
     </div>

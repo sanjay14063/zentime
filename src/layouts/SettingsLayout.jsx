@@ -29,11 +29,11 @@ const SettingsLayout = () => {
         overflow: 'hidden',
       }}
     >
-      <header className="settings-layout__header" style={{ flexShrink: 0, marginBottom: 'var(--spacing-4)' }}>
-        <h1 style={{ fontSize: '20px', fontWeight: 600, margin: '0 0 4px', color: 'var(--text-color-dark)' }}>
+      <header className="settings-layout__header page-header" style={{ flexShrink: 0, marginBottom: 'var(--spacing-4)', paddingBottom: 0, borderBottom: 'none' }}>
+        <h1 className="page-header__title" style={{ fontSize: 'var(--font-size-xl)', marginBottom: 'var(--spacing-1)' }}>
           Settings
         </h1>
-        <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-color-light)' }}>
+        <p className="page-header__subtitle">
           Account, security, and preferences
         </p>
       </header>

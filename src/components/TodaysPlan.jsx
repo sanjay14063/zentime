@@ -3,26 +3,62 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useNavigate } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import { format } from 'date-fns';
 import {
   HiLink,
   HiPlay,
   HiRefresh,
+  HiCalendar,
+  HiMoon,
 } from 'react-icons/hi';
 import FocusMode from './FocusMode';
-import { minutesToTimeString } from '../services/normalization';
+import TaskDetailsModal from './TaskDetailsModal';
+import { minutesToTimeString, formatDisplayTime, formatDisplayTimeRange } from '../services/normalization';
+import { formatBlockDuration } from '../services/calendarBlockLayout';
 import { useAppState } from '../state/appState';
 import { useToast } from '../contexts/ToastContext';
+import { useExecutionActions } from '../hooks/useExecutionActions';
 import { useTodaysPlanController } from '../state/useTodaysPlanController';
+import ScheduleDebugPanel from './ScheduleDebugPanel';
+import ExecutionIntensityChip from './ExecutionIntensityChip';
+import {
+  blockAllowsExecutionActions,
+  classifyLegacyBlock,
+  isExecutableTaskBlock,
+  isSleepBlock,
+} from '../execution/adapters/blockSemantics.js';
 import './TodaysPlan.css';
 
+const STATUS_BADGES = {
+  active: { className: 'badge badge--primary', label: 'Now' },
+  next: { className: 'badge badge--secondary', label: 'Next' },
+  'break-next': { className: 'badge badge--muted', label: 'Break next' },
+  'commitment-next': { className: 'badge badge--muted', label: 'Commitment next' },
+  resting: { className: 'badge badge--muted', label: 'On a break' },
+  completed: { className: 'badge badge--success', label: 'Done' },
+};
+
+function SessionStatusBadge({ status }) {
+  const config = STATUS_BADGES[status];
+  if (!config) return null;
+  return <span className={config.className}>{config.label}</span>;
+}
+
 const TodaysPlan = () => {
+  const navigate = useNavigate();
   const [selectedBlock, setSelectedBlock] = useState(null);
   const [selectedTask, setSelectedTask] = useState(null);
   const [showFocusMode, setShowFocusMode] = useState(false);
-  const { state, dispatch } = useAppState();
+  const { state } = useAppState();
   const { show: showToast } = useToast();
+  const {
+    startTaskFromBlock,
+    startPomodoroForTaskAndOpen,
+    completeActiveTask,
+    skipActiveTask,
+  } = useExecutionActions();
   const {
     loading,
     planning,
@@ -44,10 +80,17 @@ const TodaysPlan = () => {
     syncCalendar,
     startFromBlock,
     resolveTaskExecution,
+    scheduleExplainability,
+    tasks,
+    blockAwareness,
+    currentTask,
+    nextTask,
   } = useTodaysPlanController();
 
-  const nowMinutes = (new Date().getHours() * 60) + new Date().getMinutes();
+  const nowMinutes = blockAwareness?.nowMinutes ?? ((new Date().getHours() * 60) + new Date().getMinutes());
   const displayDate = planDate ? new Date(`${planDate}T12:00:00`) : new Date();
+  const inSleepWindow = Boolean(blockAwareness?.inSleepWindow);
+  const currentProtectedBlock = blockAwareness?.currentProtectedBlock ?? null;
 
   const blockedIds = useMemo(
     () => new Set(blockedTasks.map((t) => t.id)),
@@ -56,27 +99,66 @@ const TodaysPlan = () => {
 
   const timelineItems = useMemo(() => {
     return timetableWithCalendar
-      .filter((block) => block.endMinutes > nowMinutes - 120 || block.type === 'scheduled')
+      .filter((block) => {
+        if (block.type !== 'scheduled') {
+          return block.endMinutes > nowMinutes
+            || (nowMinutes >= block.startMinutes && nowMinutes < block.endMinutes);
+        }
+
+        const taskId = block.taskId;
+        const execStatus = taskId ? state.executionState[taskId]?.status : null;
+        const isCompleted = execStatus === 'completed';
+        const isActive = nowMinutes >= block.startMinutes && nowMinutes < block.endMinutes;
+        const isCurrentBlock = blockAwareness?.currentBlock?.taskId && taskId === blockAwareness.currentBlock.taskId;
+
+        if (isCompleted) return true;
+        if (isActive || isCurrentBlock) return true;
+        return block.startMinutes >= nowMinutes;
+      })
       .sort((a, b) => a.startMinutes - b.startMinutes)
       .map((block) => {
         const taskId = block.taskId;
         const execStatus = taskId ? state.executionState[taskId]?.status : null;
         const isCompleted = execStatus === 'completed';
-        const isTask = block.type === 'scheduled';
+        const blockKind = classifyLegacyBlock(block);
+        const isTask = isExecutableTaskBlock(block);
+        const isSleep = isSleepBlock(block);
+        const isCurrentBlock = blockAwareness?.currentBlock?.taskId && taskId === blockAwareness.currentBlock.taskId;
+        const isNextBlock = !isCurrentBlock && blockAwareness?.nextBlock?.taskId && taskId === blockAwareness.nextBlock.taskId;
+        const isUpcomingBreak = blockAwareness?.upcomingBreak?.id && block.id === blockAwareness.upcomingBreak.id;
+        const isUpcomingCommitment = blockAwareness?.upcomingCommitment?.id && block.id === blockAwareness.upcomingCommitment.id;
         const isActive = isTask && (
           state.currentTaskId === taskId ||
+          isCurrentBlock ||
           (nowMinutes >= block.startMinutes && nowMinutes < block.endMinutes && !isCompleted)
         );
-        const isCommitment = block.sourceType === 'commitment' || block.sourceType === 'calendar';
+        const isCommitment = blockKind === 'commitment';
+        const isRecovery = blockKind === 'recovery' || block.type === 'recovery';
 
         let status = 'upcoming';
         if (isCompleted) status = 'completed';
-        else if (isActive) status = 'active';
+        else if (isActive || isCurrentBlock) status = 'active';
+        else if (isNextBlock) status = 'next';
         else if (taskId && blockedIds.has(taskId)) status = 'blocked';
+        else if (isUpcomingBreak) status = 'break-next';
+        else if (isUpcomingCommitment) status = 'commitment-next';
+        else if (isRecovery && nowMinutes >= block.startMinutes && nowMinutes < block.endMinutes) {
+          status = 'resting';
+        }
 
-        return { block, status, isTask, isCommitment };
+        return {
+          block,
+          status,
+          isTask,
+          isSleep,
+          isCommitment,
+          isRecovery,
+          isCurrentBlock,
+          isNextBlock,
+          allowsExecution: blockAllowsExecutionActions(block),
+        };
       });
-  }, [timetableWithCalendar, state.executionState, state.currentTaskId, nowMinutes, blockedIds]);
+  }, [timetableWithCalendar, state.executionState, state.currentTaskId, nowMinutes, blockedIds, blockAwareness]);
 
   const backlogTasks = useMemo(
     () => unscheduledTasks.filter((t) => t.bucket === 'backlog'),
@@ -91,14 +173,23 @@ const TodaysPlan = () => {
   const weeklyScheduled = weeklyPlan?.strategy?.weeklyScheduledMinutes || 0;
   const targetPct = weeklyTarget > 0 ? Math.min(100, (weeklyScheduled / weeklyTarget) * 100) : 0;
 
-  const startTaskExecution = (block) => {
-    const task = startFromBlock(block);
+  const startTaskExecution = async (block) => {
+    const task = await startTaskFromBlock(block);
     if (!task) return;
     setSelectedTask(task);
     setShowFocusMode(true);
     setSelectedBlock(null);
     showToast(`Focus started: ${task.title}`, { soundEvent: 'timer_start', duration: 1800 });
   };
+
+  const selectedBlockTask = useMemo(() => {
+    if (!selectedBlock?.taskId) return null;
+    return tasks.find((task) => task.id === selectedBlock.taskId) ?? null;
+  }, [selectedBlock, tasks]);
+
+  const selectedBlockCompleted = selectedBlock?.taskId
+    ? state.executionState[selectedBlock.taskId]?.status === 'completed'
+    : false;
 
   if (loading) {
     return (
@@ -112,13 +203,20 @@ const TodaysPlan = () => {
   }
 
   return (
-    <div className="today-plan-shell page-shell">
+    <motion.div
+      className="today-plan-shell page-shell"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+    >
       <header className="today-plan-header">
         <div>
+          <span className="today-plan-header__eyebrow">Today&apos;s plan</span>
           <h1 className="today-plan-header__title">Today</h1>
           <p className="today-plan-header__date">{format(displayDate, 'EEEE, MMMM d')}</p>
         </div>
         <div className="today-plan-actions">
+          <ExecutionIntensityChip />
           <button
             className="btn btn-ghost btn-sm"
             onClick={syncCalendar}
@@ -168,8 +266,58 @@ const TodaysPlan = () => {
         </div>
       )}
 
+      {(inSleepWindow || currentTask || nextTask || blockAwareness?.upcomingBreak || blockAwareness?.upcomingCommitment) && (
+        <section className="today-plan-now">
+          <div className="today-plan-now__label">Right now</div>
+          {inSleepWindow && (
+            <div className="today-plan-now__sleep">
+              <HiMoon className="icon icon-sm" style={{ marginRight: 6, verticalAlign: '-2px' }} />
+              You&apos;re in your protected sleep window
+              {currentProtectedBlock?.endMinutes != null
+                ? ` until ${formatDisplayTime(currentProtectedBlock.endMinutes)}`
+                : ''}.
+            </div>
+          )}
+          {!inSleepWindow && currentTask && (
+            <div className="today-plan-now__row">
+              <strong>Current task</strong>
+              <span>{currentTask.title}</span>
+            </div>
+          )}
+          {!inSleepWindow && !currentTask && (
+            <div className="today-plan-now__muted">No task scheduled right now.</div>
+          )}
+          {!inSleepWindow && !currentTask && nextTask && (
+            <div className="today-plan-now__row">
+              <strong>Next up</strong>
+              <span>
+                {nextTask.title}
+                {blockAwareness?.nextBlock?.startMinutes != null
+                  ? ` at ${formatDisplayTime(blockAwareness.nextBlock.startMinutes)}`
+                  : ''}
+              </span>
+            </div>
+          )}
+          {!inSleepWindow && blockAwareness?.upcomingBreak?.title && (
+            <div className="today-plan-now__row">
+              <strong>Upcoming break</strong>
+              <span>{blockAwareness.upcomingBreak.title}</span>
+            </div>
+          )}
+          {!inSleepWindow && blockAwareness?.upcomingCommitment?.title && (
+            <div className="today-plan-now__row">
+              <strong>Upcoming commitment</strong>
+              <span>{blockAwareness.upcomingCommitment.title}</span>
+            </div>
+          )}
+        </section>
+      )}
+
       {timelineItems.length === 0 ? (
         <div className="today-plan-empty-state">
+          <div className="today-plan-empty-state__icon" aria-hidden="true">
+            <HiCalendar />
+          </div>
           <p className="today-plan-empty-state__title">Nothing scheduled yet</p>
           <p className="today-plan-empty-state__desc">
             {forecast.bestMove || 'Plan your day to see a calm, realistic timeline of focus sessions.'}
@@ -179,18 +327,24 @@ const TodaysPlan = () => {
           </button>
         </div>
       ) : (
-        <div className="today-plan-timeline-list">
-          {timelineItems.map(({ block, status, isTask, isCommitment }, index) => (
+        <section className="today-plan-timeline">
+          <h2 className="today-plan-section-label">Timeline</h2>
+          <div className="today-plan-timeline-list">
+          {timelineItems.map(({ block, status, isTask, isSleep, isCommitment, isRecovery, allowsExecution }, index) => (
             <motion.div
               key={block.id || `${block.name}-${block.startMinutes}`}
-              className={`timeline-session timeline-session--${status}${isCommitment ? ' timeline-session--commitment' : ''}`}
-              initial={{ opacity: 0, y: 8 }}
+              className={`timeline-session timeline-session--${status}${isCommitment ? ' timeline-session--commitment' : ''}${isRecovery ? ' timeline-session--recovery' : ''}${isSleep ? ' timeline-session--sleep' : ''}`}
+              initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.04, duration: 0.25 }}
+              transition={{
+                delay: index * 0.035,
+                duration: 0.3,
+                ease: [0.22, 1, 0.36, 1],
+              }}
             >
               <div className="timeline-session__rail">
                 <div className="timeline-session__time">
-                  {minutesToTimeString(block.startMinutes)}
+                  {formatDisplayTime(block.startMinutes)}
                 </div>
                 <div className="timeline-session__dot" />
                 {index < timelineItems.length - 1 && <div className="timeline-session__line" />}
@@ -199,27 +353,34 @@ const TodaysPlan = () => {
               <div
                 className="timeline-session__card"
                 onClick={() => {
-                  if (status !== 'blocked' && isTask) {
+                  if (status !== 'blocked' && (allowsExecution || isCommitment || isSleep)) {
                     setSelectedBlock(block);
-                    dispatch({ type: 'SET_SELECTED_BLOCK', payload: block });
                   }
                 }}
-                role={isTask ? 'button' : undefined}
-                tabIndex={isTask ? 0 : undefined}
+                role={allowsExecution || isCommitment || isSleep ? 'button' : undefined}
+                tabIndex={allowsExecution || isCommitment || isSleep ? 0 : undefined}
               >
-                {isCommitment && (
-                  <div className="timeline-session__commitment">
-                    {block.sourceType === 'calendar' ? 'Calendar' : 'Commitment'}
+                <div className="timeline-session__card-top">
+                  {isSleep && (
+                    <div className="timeline-session__commitment">Protected sleep</div>
+                  )}
+                  {isCommitment && !isSleep && (
+                    <div className="timeline-session__commitment">
+                      {block.sourceType === 'calendar' ? 'Calendar' : 'Commitment'}
+                    </div>
+                  )}
+                  <div className="timeline-session__badges">
+                    <SessionStatusBadge status={status} />
                   </div>
-                )}
-                <h3 className="timeline-session__task">{block.name}</h3>
+                </div>
+                <h3 className="timeline-session__task" title={block.name}>{block.name}</h3>
                 <div className="timeline-session__meta">
-                  {minutesToTimeString(block.startMinutes)} – {minutesToTimeString(block.endMinutes)}
-                  {block.duration ? ` · ${block.duration}m` : ''}
+                  {formatBlockDuration((block.endMinutes ?? 0) - (block.startMinutes ?? 0))}
                   {block.why && isTask ? ` · ${block.why}` : ''}
+                  {isRecovery ? ' · Step away from the desk' : ''}
                 </div>
 
-                {isTask && status !== 'completed' && status !== 'blocked' && (
+                {allowsExecution && status !== 'completed' && status !== 'blocked' && (
                   <div className="timeline-session__actions">
                     {status === 'active' ? (
                       <button
@@ -249,16 +410,11 @@ const TodaysPlan = () => {
                   </div>
                 )}
 
-                {status === 'active' && (
-                  <span className="badge badge--primary" style={{ marginTop: 'var(--spacing-3)' }}>Now</span>
-                )}
-                {status === 'completed' && (
-                  <span className="badge badge--success" style={{ marginTop: 'var(--spacing-3)' }}>Done</span>
-                )}
               </div>
             </motion.div>
           ))}
-        </div>
+          </div>
+        </section>
       )}
 
       {(backlogTasks.length > 0 || otherUnscheduled.length > 0) && (
@@ -269,7 +425,7 @@ const TodaysPlan = () => {
           <p className="today-plan-backlog__desc">
             {backlogTasks.length > 0
               ? 'These tasks are held in backlog — the plan commits to what you can realistically finish.'
-              : 'These tasks could not be scheduled due to dependencies or constraints.'}
+              : 'These tasks could not be placed within the planning horizon.'}
           </p>
           <div className="today-plan-backlog__list">
             {[...backlogTasks, ...otherUnscheduled].map((item) => (
@@ -326,48 +482,50 @@ const TodaysPlan = () => {
         />
       )}
 
-      <AnimatePresence>
-        {selectedBlock && (
-          <motion.div
-            className="today-plan-modal-overlay"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setSelectedBlock(null)}
-          >
-            <motion.div
-              className="today-plan-modal-card card"
-              initial={{ y: 12, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 12, opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="text-xs text-muted">
-                {minutesToTimeString(selectedBlock.startMinutes)} – {minutesToTimeString(selectedBlock.endMinutes)}
-              </div>
-              <h3 style={{ margin: 'var(--spacing-2) 0', fontSize: 'var(--font-size-xl)' }}>
-                {selectedBlock.name}
-              </h3>
-              <p className="text-sm text-muted" style={{ marginBottom: 'var(--spacing-5)' }}>
-                {selectedBlock.why || 'Scheduled focus block.'}
-              </p>
-              {selectedBlock.type === 'scheduled' && (
-                <button
-                  className="btn btn-primary"
-                  style={{ width: '100%' }}
-                  type="button"
-                  onClick={() => startTaskExecution(selectedBlock)}
-                >
-                  <HiPlay className="icon icon-sm" />
-                  Start session
-                </button>
-              )}
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+      {selectedBlock && (
+        <TaskDetailsModal
+          block={selectedBlock}
+          task={selectedBlockTask}
+          completed={selectedBlockCompleted}
+          referenceDateKey={planDate}
+          onClose={() => setSelectedBlock(null)}
+          onStartFocus={() => startTaskExecution(selectedBlock)}
+          onStartPomodoro={async () => {
+            const task = selectedBlockTask ?? { id: selectedBlock.taskId, title: selectedBlock.name };
+            await startPomodoroForTaskAndOpen(task, selectedBlock);
+            setSelectedBlock(null);
+          }}
+          onComplete={async () => {
+            if (!selectedBlockTask) return;
+            await completeActiveTask(selectedBlockTask);
+            setSelectedBlock(null);
+            showToast('Task completed', { sound: true, duration: 2200 });
+          }}
+          onToggleComplete={async () => {
+            if (!selectedBlockTask) return;
+            await completeActiveTask(selectedBlockTask);
+            setSelectedBlock(null);
+            showToast('Task completed', { sound: true, duration: 2200 });
+          }}
+          onViewTask={() => {
+            setSelectedBlock(null);
+            navigate('/tasks');
+          }}
+          onReschedule={() => {
+            setSelectedBlock(null);
+            navigate('/plan');
+          }}
+          onSkip={async () => {
+            if (!selectedBlockTask) return;
+            await skipActiveTask(selectedBlockTask);
+            setSelectedBlock(null);
+            showToast('Skipped for today', { duration: 1800 });
+          }}
+        />
+      )}
+
+      <ScheduleDebugPanel explainability={scheduleExplainability} tasks={tasks} />
+    </motion.div>
   );
 };
 

@@ -7,15 +7,23 @@
  * Drag/resize existing blocks
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
+import { useNavigate } from 'react-router-dom';
 import { startOfWeek, addWeeks, subWeeks, format, formatDistanceToNow } from 'date-fns';
 import { HiCalendar, HiChevronLeft, HiChevronRight, HiLink, HiRefresh, HiXCircle, HiPencil } from 'react-icons/hi';
 import { TimetableProvider, useTimetable } from '../contexts/TimetableContext';
 import CalendarGrid from '../components/CalendarGrid';
 import TimetableBlockModal from '../components/TimetableBlockModal';
 import CommitmentManager from '../components/CommitmentManager';
+import ScheduleDebugPanel from '../components/ScheduleDebugPanel';
+import TaskBlockActionModal from '../components/TaskBlockActionModal';
+import FocusMode from '../components/FocusMode';
 import { connectAndSyncGoogleCalendar, disconnectGoogleCalendar, refreshGoogleCalendar } from '../services/googleCalendar';
+import { useExecution } from '../contexts/ExecutionContext';
+import { useExecutionActions } from '../hooks/useExecutionActions';
+import { useToast } from '../contexts/ToastContext';
+import ExecutionIntensityChip from '../components/ExecutionIntensityChip';
 
 const TimetableViewContent = () => {
   const {
@@ -23,6 +31,11 @@ const TimetableViewContent = () => {
     weekStart,
     setWeekStart,
     weekBlocks,
+    scheduleExplainability,
+    executionWindowsByDay,
+    schedulingPreferences,
+    setSchedulingPreferences,
+    tasks,
     loading,
     editingBlock,
     setEditingBlock,
@@ -34,9 +47,27 @@ const TimetableViewContent = () => {
     resizeBlock,
   } = useTimetable();
 
+  const navigate = useNavigate();
+  const { show: showToast } = useToast();
+  const { getTaskById, currentEnergy } = useExecution();
+  const {
+    startTaskFromBlock,
+    startPomodoroForTask,
+    completeActiveTask,
+    skipActiveTask,
+  } = useExecutionActions();
+
   const [calendarActionLoading, setCalendarActionLoading] = useState(false);
   const [calendarMessage, setCalendarMessage] = useState(null);
   const [showCommitmentManager, setShowCommitmentManager] = useState(false);
+  const [selectedTaskBlock, setSelectedTaskBlock] = useState(null);
+  const [focusTask, setFocusTask] = useState(null);
+  const [showFocusMode, setShowFocusMode] = useState(false);
+
+  const selectedTask = useMemo(
+    () => (selectedTaskBlock?.taskId ? getTaskById(selectedTaskBlock.taskId) : null),
+    [selectedTaskBlock, getTaskById]
+  );
 
   // Handle cell click (create new block)
   const handleCellClick = (day, minutes) => {
@@ -64,7 +95,11 @@ const TimetableViewContent = () => {
 
   // Handle block click (edit)
   const handleBlockClick = (block) => {
-    if (block.sourceType === 'task') {
+    if (block.sourceType === 'task' || (block.type === 'scheduled' && block.taskId)) {
+      setSelectedTaskBlock(block);
+      return;
+    }
+    if (block.type === 'recovery') {
       return;
     }
     if (block.readOnly) {
@@ -255,24 +290,24 @@ const TimetableViewContent = () => {
         flexWrap: 'wrap',
       }}>
         <div>
-          <h1 style={{
-            fontSize: 'var(--font-size-xl)',
-            fontWeight: 'var(--font-weight-semibold)',
-            color: 'var(--text-color-dark)',
-            margin: 0,
-            letterSpacing: 'var(--letter-spacing-tight)',
+          <div style={{
             display: 'flex',
             alignItems: 'center',
-            gap: 'var(--spacing-2)',
+            gap: 'var(--spacing-3)',
+            flexWrap: 'wrap',
           }}>
-            <HiCalendar className="icon icon-md" style={{ color: 'var(--primary-color)' }} />
-            Timetable
-          </h1>
-          <p style={{
-            fontSize: 'var(--font-size-xs)',
-            color: 'var(--text-color-light)',
-            margin: 0,
-          }}>
+            <h1 className="type-section-title" style={{
+              margin: 0,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--spacing-2)',
+            }}>
+              <HiCalendar className="icon icon-md" style={{ color: 'var(--primary-color)' }} />
+              Timetable
+            </h1>
+            <ExecutionIntensityChip />
+          </div>
+          <p className="type-caption" style={{ margin: 'var(--spacing-1) 0 0' }}>
             {format(weekStart, 'MMM d')} - {format(addWeeks(weekStart, 1), 'MMM d, yyyy')}
           </p>
         </div>
@@ -317,10 +352,7 @@ const TimetableViewContent = () => {
           gap: 'var(--spacing-3)',
           alignItems: 'center',
         }}>
-          <div style={{
-            color: 'var(--text-color-light)',
-            fontSize: '14px',
-          }}>
+          <div className="type-body-sm">
             Click or drag on the timetable to add a block. Tap any block to edit or delete it.
           </div>
           <div style={{
@@ -367,14 +399,31 @@ const TimetableViewContent = () => {
               <HiPencil className="icon icon-sm" />
               Edit Commitments
             </button>
+
+            <label
+              className="type-body-sm"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 'var(--spacing-2)',
+                cursor: 'pointer',
+                userSelect: 'none',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={schedulingPreferences.showFullDay}
+                onChange={(e) => setSchedulingPreferences({ showFullDay: e.target.checked })}
+              />
+              Show full day
+            </label>
           </div>
         </div>
 
         {calendarMessage && (
-          <div style={{
+          <div className="alert alert--info type-body-sm" style={{
             padding: 'var(--spacing-2) var(--spacing-3)',
             borderRadius: 'var(--radius-md)',
-            fontSize: '13px',
             color: calendarMessage.type === 'success' ? '#166534' : calendarMessage.type === 'info' ? 'var(--primary-color)' : '#b91c1c',
             backgroundColor: calendarMessage.type === 'success' ? 'rgba(52, 168, 83, 0.1)' : calendarMessage.type === 'info' ? 'rgba(35, 131, 226, 0.1)' : 'rgba(239, 68, 68, 0.12)',
             border: `1px solid ${calendarMessage.type === 'success' ? 'rgba(52, 168, 83, 0.2)' : calendarMessage.type === 'info' ? 'rgba(35, 131, 226, 0.2)' : 'rgba(239, 68, 68, 0.2)'}`,
@@ -383,18 +432,23 @@ const TimetableViewContent = () => {
           </div>
         )}
         {lastSyncedLabel && (
-          <div style={{ color: 'var(--text-color-light)', fontSize: '12px' }}>
+          <div className="type-caption">
             {lastSyncedLabel}
           </div>
         )}
       </div>
 
       {/* Calendar Grid */}
-      <div style={{
-        flex: 1,
-        overflow: 'auto',
-        minHeight: 0,
-      }}>
+      <div
+        style={{
+          flex: 1,
+          height: 'calc(100vh - 240px)',
+          minHeight: '480px',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
         <CalendarGrid
           weekStart={weekStart}
           onCellClick={handleCellClick}
@@ -403,6 +457,8 @@ const TimetableViewContent = () => {
           onBlockClick={handleBlockClick}
           onBlockDrag={handleBlockDrag}
           onBlockResize={handleBlockResize}
+          showFullDay={schedulingPreferences.showFullDay}
+          executionWindowsByDay={executionWindowsByDay}
         />
       </div>
 
@@ -421,6 +477,67 @@ const TimetableViewContent = () => {
       {showCommitmentManager && (
         <CommitmentManager onClose={() => setShowCommitmentManager(false)} />
       )}
+
+      {selectedTaskBlock && (
+        <TaskBlockActionModal
+          block={selectedTaskBlock}
+          task={selectedTask}
+          onClose={() => setSelectedTaskBlock(null)}
+          onStartFocus={async () => {
+            const task = await startTaskFromBlock(selectedTaskBlock);
+            if (!task) return;
+            setFocusTask(task);
+            setShowFocusMode(true);
+            setSelectedTaskBlock(null);
+            showToast(`Focus started: ${task.title}`, { soundEvent: 'timer_start', duration: 1800 });
+          }}
+          onStartPomodoro={async () => {
+            const task = await startPomodoroForTask(selectedTask || { id: selectedTaskBlock.taskId, title: selectedTaskBlock.name });
+            if (!task) return;
+            setSelectedTaskBlock(null);
+            navigate('/pomodoro');
+          }}
+          onViewDetails={() => {
+            setSelectedTaskBlock(null);
+            navigate('/tasks');
+          }}
+          onComplete={async () => {
+            if (!selectedTask) return;
+            await completeActiveTask(selectedTask);
+            setSelectedTaskBlock(null);
+            showToast('Task completed', { sound: true, duration: 2200 });
+          }}
+          onSkip={async () => {
+            if (!selectedTask) return;
+            await skipActiveTask(selectedTask);
+            setSelectedTaskBlock(null);
+            showToast('Task skipped', { duration: 1800 });
+          }}
+          onReschedule={() => {
+            setSelectedTaskBlock(null);
+            navigate('/plan');
+          }}
+        />
+      )}
+
+      {showFocusMode && focusTask && (
+        <FocusMode
+          task={focusTask}
+          currentEnergy={currentEnergy}
+          onExit={() => {
+            setShowFocusMode(false);
+            setFocusTask(null);
+          }}
+          onComplete={async (task) => {
+            await completeActiveTask(task, { completed: task.sessionOutcome !== 'partial' });
+            setShowFocusMode(false);
+            setFocusTask(null);
+            showToast('Session complete', { sound: true, duration: 2200 });
+          }}
+        />
+      )}
+
+      <ScheduleDebugPanel explainability={scheduleExplainability} tasks={tasks} />
     </motion.div>
   );
 };

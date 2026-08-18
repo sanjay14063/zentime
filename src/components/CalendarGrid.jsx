@@ -1,21 +1,139 @@
 /**
- * Calendar Grid — week view with intelligent overlap stacking
+ * Calendar Grid — week view with strict time-based block sizing
  */
 
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useRef, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { format, addDays } from 'date-fns';
-import { minutesToTimeString, getDayAbbr } from '../services/timetableModels';
+import { minutesToTimeString, formatDisplayTimeRange, getDayAbbr } from '../services/timetableModels';
+import {
+  aggregateVisibleExecutionRange,
+  getExecutionWindowForDay,
+} from '../execution/input/deriveExecutionWindow.js';
+import { isSleepBlock } from '../execution/adapters/blockSemantics.js';
+import {
+  auditCalendarBlocks,
+  blockSizeTier,
+  CALENDAR_MINUTE_HEIGHT_PX,
+  computeBlockGeometry,
+  formatBlockDuration,
+  isRecoveryBlock,
+  validateBlockTimes,
+} from '../services/calendarBlockLayout';
 import './CalendarGrid.css';
 
-const TIME_START = 360;
-const TIME_END = 1380;
+const DEFAULT_TIME_START = 360;
+const DEFAULT_TIME_END = 1380;
+const FULL_DAY_START = 0;
+const FULL_DAY_END = 1440;
 const GRID_INTERVAL = 60;
-const HOUR_HEIGHT = 60;
-const MINUTE_HEIGHT = HOUR_HEIGHT / 60;
-const HEADER_HEIGHT = 46;
-const COLUMN_GAP = 2;
-const BLOCK_INSET = 4;
+const HEADER_HEIGHT = 40;
+const COLUMN_GAP = 1;
+const BLOCK_INSET = 2;
+const FULL_DAY_MINUTE_HEIGHT = CALENDAR_MINUTE_HEIGHT_PX;
+
+/**
+ * @param {Record<string, unknown>} block
+ */
+function isMorningBufferBlock(block) {
+  return String(block.category ?? '').toLowerCase() === 'morning_buffer';
+}
+
+/**
+ * @param {Record<string, unknown>} block
+ */
+function isWindDownBlock(block) {
+  return String(block.category ?? '').toLowerCase() === 'wind_down';
+}
+
+/**
+ * @param {Record<string, unknown>} block
+ */
+function isBufferBlock(block) {
+  return isMorningBufferBlock(block) || isWindDownBlock(block);
+}
+
+function shouldHideSleepBlock(block, showFullDay) {
+  if (showFullDay) return false;
+  return isSleepBlock(block);
+}
+
+/**
+ * @param {Record<number, unknown[]>} blocksByDay
+ * @param {Record<string, { sleepStart?: number, wakeTime?: number }>|null} executionWindowsByDay
+ * @param {import('date-fns').Date} weekStart
+ */
+function buildSleepIndicator(blocksByDay, executionWindowsByDay, weekStart) {
+  if (executionWindowsByDay) {
+    for (let i = 0; i < 7; i += 1) {
+      const date = addDays(weekStart, i);
+      const dateKey = format(date, 'yyyy-MM-dd');
+      const window = getExecutionWindowForDay(executionWindowsByDay, dateKey);
+      if (window?.sleepStart != null && window?.wakeTime != null) {
+        const sleepStart = minutesToTimeString(window.sleepStart);
+        const wake = minutesToTimeString(window.wakeTime);
+        return `Sleep protected · ${sleepStart}–${wake}`;
+      }
+    }
+  }
+
+  for (const dayBlocks of Object.values(blocksByDay ?? {})) {
+    for (const block of dayBlocks ?? []) {
+      if (!isSleepBlock(block)) continue;
+      const start = minutesToTimeString(Number(block.startMinutes ?? 0));
+      const end = minutesToTimeString(Number(block.endMinutes ?? 0));
+      if (block.continuedFromPreviousDay) {
+        return `Sleep protected · until ${end}`;
+      }
+      if (block.continuesNextDay) {
+        return `Sleep protected · ${start}–08:00`;
+      }
+      return `Sleep protected · ${start}–${end}`;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Sleep and buffer blocks should not expand the visible timetable range.
+ *
+ * @param {Record<string, unknown>} block
+ */
+function shouldExcludeFromRange(block) {
+  if (isBufferBlock(block)) return true;
+  const category = String(block.category ?? '').toLowerCase();
+  if (category === 'sleep') return true;
+  if (block.continuedFromPreviousDay && Number(block.startMinutes) === 0) return true;
+  const title = String(block.name ?? block.title ?? '').trim().toLowerCase();
+  if (title === 'sleep' || title.startsWith('sleep (cont.)')) return true;
+  return false;
+}
+
+/**
+ * @param {Record<number, unknown[]>} blocksByDay
+ * @param {number} fallbackStart
+ * @param {number} fallbackEnd
+ */
+function rangeFromBlocks(blocksByDay, fallbackStart, fallbackEnd) {
+  let earliest = fallbackStart;
+  let latest = fallbackEnd;
+
+  Object.values(blocksByDay ?? {}).forEach((dayBlocks) => {
+    (dayBlocks ?? []).forEach((block) => {
+      if (shouldExcludeFromRange(block)) return;
+      const start = Number(block.startMinutes ?? block.startTime);
+      const end = Number(block.endMinutes ?? block.endTime);
+      if (Number.isFinite(start)) earliest = Math.min(earliest, start);
+      if (Number.isFinite(end)) latest = Math.max(latest, end);
+    });
+  });
+
+  return [
+    Math.max(0, Math.floor(earliest / GRID_INTERVAL) * GRID_INTERVAL),
+    Math.min(1440, Math.ceil(latest / GRID_INTERVAL) * GRID_INTERVAL),
+  ];
+}
 
 const CalendarGrid = ({
   weekStart,
@@ -25,49 +143,166 @@ const CalendarGrid = ({
   onBlockClick,
   onBlockDrag,
   onBlockResize,
+  showFullDay = true,
+  executionWindowsByDay = null,
 }) => {
   const [dragging, setDragging] = useState(null);
   const [resizing, setResizing] = useState(null);
-  const gridRef = useRef(null);
+  const shellRef = useRef(null);
+  const bodyRef = useRef(null);
+  const [fillMinuteHeight, setFillMinuteHeight] = useState(FULL_DAY_MINUTE_HEIGHT);
 
-  const timeSlots = [];
-  for (let minutes = TIME_START; minutes <= TIME_END; minutes += GRID_INTERVAL) {
-    timeSlots.push(minutes);
-  }
+  const executionRange = useMemo(
+    () => aggregateVisibleExecutionRange(executionWindowsByDay),
+    [executionWindowsByDay],
+  );
 
-  const days = [];
-  for (let i = 0; i < 7; i++) {
-    const date = addDays(weekStart, i);
-    const dayOfWeek = date.getDay();
-    days.push({
-      dayNumber: dayOfWeek,
-      date,
-      label: getDayAbbr(dayOfWeek),
+  const sleepIndicator = useMemo(
+    () => (showFullDay ? null : buildSleepIndicator(blocksByDay, executionWindowsByDay, weekStart)),
+    [blocksByDay, executionWindowsByDay, weekStart, showFullDay],
+  );
+
+  const visibleBlocksForDay = useCallback((dayBlocks) => (
+    (dayBlocks ?? []).filter((block) => {
+      if (validateBlockTimes(block).length > 0) return false;
+      if (shouldHideSleepBlock(block, showFullDay)) return false;
+      return true;
+    })
+  ), [showFullDay]);
+
+  const useExecutionWindowView = !showFullDay && executionRange != null;
+
+  const [TIME_START, TIME_END] = useMemo(() => {
+    if (useExecutionWindowView && executionRange) {
+      return [
+        Math.max(0, Math.floor(executionRange.startMinutes / GRID_INTERVAL) * GRID_INTERVAL),
+        Math.min(1440, Math.ceil(executionRange.endMinutes / GRID_INTERVAL) * GRID_INTERVAL),
+      ];
+    }
+
+    if (showFullDay) {
+      return rangeFromBlocks(blocksByDay, FULL_DAY_START, FULL_DAY_END);
+    }
+
+    return rangeFromBlocks(blocksByDay, DEFAULT_TIME_START, DEFAULT_TIME_END);
+  }, [blocksByDay, showFullDay, useExecutionWindowView, executionRange]);
+
+  const timeSpanMinutes = Math.max(GRID_INTERVAL, TIME_END - TIME_START);
+
+  const estimateFillMinuteHeight = useCallback(() => {
+    if (typeof window === 'undefined') return FULL_DAY_MINUTE_HEIGHT;
+    const estimatedBody = Math.max(400, window.innerHeight - 320) - HEADER_HEIGHT;
+    if (estimatedBody <= 0 || timeSpanMinutes <= 0) return FULL_DAY_MINUTE_HEIGHT;
+    return estimatedBody / timeSpanMinutes;
+  }, [timeSpanMinutes]);
+
+  useEffect(() => {
+    if (!useExecutionWindowView) {
+      setFillMinuteHeight(FULL_DAY_MINUTE_HEIGHT);
+      return undefined;
+    }
+
+    setFillMinuteHeight(estimateFillMinuteHeight());
+
+    const body = bodyRef.current;
+    if (!body) return undefined;
+
+    const updateHeight = () => {
+      let availableBody = body.clientHeight - HEADER_HEIGHT;
+
+      if (availableBody <= 0) {
+        const shell = shellRef.current;
+        const indicatorEl = shell?.querySelector('.calendar-grid__sleep-indicator');
+        const indicatorHeight = indicatorEl?.getBoundingClientRect().height ?? 0;
+        const shellBody = (shell?.clientHeight ?? 0) - indicatorHeight - HEADER_HEIGHT;
+        if (shellBody > 0) availableBody = shellBody;
+      }
+
+      if (availableBody <= 0 && typeof window !== 'undefined') {
+        availableBody = Math.max(400, window.innerHeight - 320) - HEADER_HEIGHT;
+      }
+
+      if (availableBody <= 0 || timeSpanMinutes <= 0) return;
+
+      const next = availableBody / timeSpanMinutes;
+      setFillMinuteHeight((prev) => (Math.abs(prev - next) < 0.01 ? prev : next));
+    };
+
+    updateHeight();
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(body);
+    if (shellRef.current) observer.observe(shellRef.current);
+    return () => observer.disconnect();
+  }, [useExecutionWindowView, timeSpanMinutes, estimateFillMinuteHeight]);
+
+  const minuteHeightPx = useExecutionWindowView ? fillMinuteHeight : FULL_DAY_MINUTE_HEIGHT;
+  const gridBodyHeight = timeSpanMinutes * minuteHeightPx;
+  const gridHeight = HEADER_HEIGHT + gridBodyHeight;
+
+  const visibleBlocksByDay = useMemo(() => {
+    /** @type {Record<number, Record<string, unknown>[]>} */
+    const result = {};
+    Object.entries(blocksByDay ?? {}).forEach(([day, dayBlocks]) => {
+      result[Number(day)] = visibleBlocksForDay(dayBlocks);
     });
-  }
+    return result;
+  }, [blocksByDay, visibleBlocksForDay]);
 
-  const getTopFromMinutes = (minutes) => (minutes - TIME_START) * MINUTE_HEIGHT;
+  useEffect(() => {
+    auditCalendarBlocks(visibleBlocksByDay, {
+      timeStart: TIME_START,
+      timeEnd: TIME_END,
+      minuteHeightPx,
+    });
+  }, [visibleBlocksByDay, TIME_START, TIME_END, minuteHeightPx]);
 
-  const getMinutesFromY = (y) => {
-    const minutes = Math.round((y - HEADER_HEIGHT) / MINUTE_HEIGHT + TIME_START);
+  const timeSlots = useMemo(() => {
+    const slots = [];
+    for (let minutes = TIME_START; minutes < TIME_END; minutes += GRID_INTERVAL) {
+      slots.push(minutes);
+    }
+    return slots;
+  }, [TIME_START, TIME_END]);
+
+  const days = useMemo(() => {
+    const result = [];
+    for (let i = 0; i < 7; i += 1) {
+      const date = addDays(weekStart, i);
+      const dayOfWeek = date.getDay();
+      result.push({
+        dayNumber: dayOfWeek,
+        date,
+        label: getDayAbbr(dayOfWeek),
+      });
+    }
+    return result;
+  }, [weekStart]);
+
+  const getTopFromMinutes = useCallback(
+    (minutes) => (minutes - TIME_START) * minuteHeightPx,
+    [TIME_START, minuteHeightPx]
+  );
+
+  const getMinutesFromY = useCallback((y) => {
+    const minutes = Math.round((y - HEADER_HEIGHT) / minuteHeightPx + TIME_START);
     return Math.max(TIME_START, Math.min(TIME_END, Math.round(minutes / 15) * 15));
-  };
+  }, [TIME_START, TIME_END, minuteHeightPx]);
 
   const handleCellClick = (day, minutes) => {
     if (!dragging && !resizing) onCellClick(day, minutes);
   };
 
   const handleCellMouseDown = (e, day) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !shellRef.current) return;
 
-    const startY = e.clientY - gridRef.current.getBoundingClientRect().top;
+    const startY = e.clientY - shellRef.current.getBoundingClientRect().top;
     const startMinutesSnapped = getMinutesFromY(startY);
 
     const dragState = { day, startMinutes: startMinutesSnapped, currentMinutes: startMinutesSnapped };
     setDragging(dragState);
 
     const handleMouseMove = (ev) => {
-      const currentY = ev.clientY - gridRef.current.getBoundingClientRect().top;
+      const currentY = ev.clientY - shellRef.current.getBoundingClientRect().top;
       const currentMinutes = Math.max(startMinutesSnapped, getMinutesFromY(currentY));
       setDragging((prev) => (prev ? { ...prev, currentMinutes } : null));
     };
@@ -97,7 +332,7 @@ const CalendarGrid = ({
 
     const handleMouseMove = (ev) => {
       const deltaY = ev.clientY - startY;
-      const deltaMinutes = Math.round(deltaY / MINUTE_HEIGHT);
+      const deltaMinutes = Math.round(deltaY / minuteHeightPx);
       const newMinutes = Math.max(
         TIME_START,
         Math.min(TIME_END - (block.endMinutes - block.startMinutes), startMinutes + deltaMinutes)
@@ -124,7 +359,7 @@ const CalendarGrid = ({
 
     const handleMouseMove = (ev) => {
       const deltaY = ev.clientY - startY;
-      const deltaMinutes = Math.round(deltaY / MINUTE_HEIGHT);
+      const deltaMinutes = Math.round(deltaY / minuteHeightPx);
 
       if (resizeType === 'top') {
         const newStart = Math.max(TIME_START, Math.min(block.endMinutes - 15, startTime + deltaMinutes));
@@ -167,161 +402,181 @@ const CalendarGrid = ({
     };
   };
 
-  const getBlockClasses = (block) => {
-    const isCalendar = block.sourceType === 'google_calendar';
+  const getBlockClasses = (block, tier, recovery) => {
+    const isCalendar = block.sourceType === 'google_calendar' || block.sourceType === 'calendar';
     const isCommitment = block.sourceType === 'commitment';
-    const isGenerated = block.layer === 'generated' || block.isGeneratedSchedule || block.sourceType === 'task';
-    const classes = ['calendar-grid__block'];
+    const isGenerated = !recovery
+      && (block.layer === 'generated' || block.isGeneratedSchedule || block.sourceType === 'task');
+    const buffer = isBufferBlock(block);
+    const morningRoutine = isMorningBufferBlock(block);
+    const classes = ['calendar-grid__block', `calendar-grid__block--${tier}`];
 
+    if (recovery) classes.push('calendar-grid__block--recovery');
+    if (morningRoutine) classes.push('calendar-grid__block--morning-routine');
+    else if (buffer) classes.push('calendar-grid__block--buffer');
+    if (recovery && block.sourceType === 'lunch') classes.push('calendar-grid__block--lunch');
     if (block.readOnly && !isGenerated) classes.push('calendar-grid__block--readonly');
     if (block.status === 'cancelled') classes.push('calendar-grid__block--cancelled');
 
-    if (isGenerated) classes.push('calendar-grid__block--generated');
-    else if (isCalendar) classes.push('calendar-grid__block--calendar');
-    else if (isCommitment) classes.push('calendar-grid__block--commitment');
-    else classes.push('calendar-grid__block--commitment');
+    if (!recovery && !buffer) {
+      if (isGenerated) classes.push('calendar-grid__block--generated');
+      else if (isCalendar) classes.push('calendar-grid__block--calendar');
+      else if (isCommitment) classes.push('calendar-grid__block--commitment');
+      else classes.push('calendar-grid__block--commitment');
+    }
 
     return classes.join(' ');
   };
 
-  const getBlockLabel = (block) => {
+  const getBlockLabel = (block, recovery) => {
+    if (isMorningBufferBlock(block)) return 'Protected';
+    if (isWindDownBlock(block)) return 'Protected';
+    if (recovery) return block.sourceType === 'lunch' ? 'Meal' : 'Recovery';
     if (block.layer === 'generated' || block.isGeneratedSchedule || block.sourceType === 'task') return 'Forecast';
-    if (block.sourceType === 'google_calendar') return 'Calendar';
+    if (block.sourceType === 'google_calendar' || block.sourceType === 'calendar') return 'Calendar';
     if (block.sourceType === 'commitment') return 'Commitment';
     return 'Fixed';
   };
 
-  const gridHeight = HEADER_HEIGHT + (TIME_END - TIME_START) * MINUTE_HEIGHT;
-
   return (
     <div
-      ref={gridRef}
-      className="calendar-grid"
-      style={{
-        height: `${gridHeight}px`,
-        '--calendar-header-height': `${HEADER_HEIGHT}px`,
-      }}
+      ref={shellRef}
+      className={`calendar-grid-shell${useExecutionWindowView ? ' calendar-grid-shell--fit' : ' calendar-grid-shell--scroll'}`}
     >
-      <div className="calendar-grid__times">
-        {timeSlots.map((minutes) => (
-          <div
-            key={minutes}
-            className="calendar-grid__time-label"
-            style={{
-              top: `${(minutes - TIME_START) * MINUTE_HEIGHT}px`,
-              height: `${GRID_INTERVAL * MINUTE_HEIGHT}px`,
-            }}
-          >
-            {minutesToTimeString(minutes)}
-          </div>
-        ))}
-      </div>
-
-      <div className="calendar-grid__days">
-        {days.map((day) => (
-          <div key={day.dayNumber} className="calendar-grid__day">
-            <div className="calendar-grid__day-header">
-              <div className="calendar-grid__day-name">{day.label}</div>
-              <div className="calendar-grid__day-date">{format(day.date, 'd')}</div>
+      {sleepIndicator && (
+        <div className="calendar-grid__sleep-indicator" aria-label={sleepIndicator}>
+          {sleepIndicator}
+        </div>
+      )}
+      <div ref={bodyRef} className="calendar-grid-shell__body">
+        <div
+          className={`calendar-grid${useExecutionWindowView ? ' calendar-grid--execution-window' : ''}`}
+          style={{
+            height: `${gridHeight}px`,
+            '--calendar-header-height': `${HEADER_HEIGHT}px`,
+            '--calendar-body-height': `${gridBodyHeight}px`,
+            '--calendar-minute-height': `${minuteHeightPx}px`,
+          }}
+        >
+        <div className="calendar-grid__times">
+          {timeSlots.map((minutes) => (
+            <div
+              key={minutes}
+              className="calendar-grid__time-label"
+              style={{
+                top: `${(minutes - TIME_START) * minuteHeightPx}px`,
+                height: `${GRID_INTERVAL * minuteHeightPx}px`,
+              }}
+            >
+              {minutesToTimeString(minutes)}
             </div>
+          ))}
+        </div>
 
-            <div className="calendar-grid__cells">
-              {timeSlots.map((minutes) => (
-                <div
-                  key={minutes}
-                  className="calendar-grid__cell"
-                  onClick={() => handleCellClick(day.dayNumber, minutes)}
-                  onMouseDown={(e) => handleCellMouseDown(e, day.dayNumber)}
-                  style={{
-                    top: `${getTopFromMinutes(minutes)}px`,
-                    height: `${GRID_INTERVAL * MINUTE_HEIGHT}px`,
-                  }}
-                />
-              ))}
+        <div className="calendar-grid__days">
+          {days.map((day) => (
+            <div key={day.dayNumber} className="calendar-grid__day">
+              <div className="calendar-grid__day-header">
+                <div className="calendar-grid__day-name">{day.label}</div>
+                <div className="calendar-grid__day-date">{format(day.date, 'd')}</div>
+              </div>
 
-              {blocksByDay[day.dayNumber]
-                ?.filter((block) => {
-                  const start = Number(block.startMinutes);
-                  const end = Number(block.endMinutes);
-                  return (
-                    Number.isFinite(start) &&
-                    Number.isFinite(end) &&
-                    end > start &&
-                    end > TIME_START &&
-                    start < TIME_END
-                  );
-                })
-                .map((block) => {
-                  const startMinutes = Math.max(TIME_START, Number(block.startMinutes));
-                  const endMinutes = Math.min(TIME_END, Number(block.endMinutes));
-                  const top = getTopFromMinutes(startMinutes);
-                  const durationMinutes = endMinutes - startMinutes;
-                  const height = Math.max(22, durationMinutes * MINUTE_HEIGHT);
-                  const layout = getBlockLayout(block);
-                  const isCompact = height < 48 || durationMinutes <= 45;
-                  const isMedium = !isCompact && (height < 72 || durationMinutes <= 75);
+              <div className="calendar-grid__cells">
+                {timeSlots.map((minutes) => (
+                  <div
+                    key={minutes}
+                    className="calendar-grid__cell"
+                    onClick={() => handleCellClick(day.dayNumber, minutes)}
+                    onMouseDown={(e) => handleCellMouseDown(e, day.dayNumber)}
+                    style={{
+                      top: `${getTopFromMinutes(minutes)}px`,
+                      height: `${GRID_INTERVAL * minuteHeightPx}px`,
+                    }}
+                  />
+                ))}
 
-                  return (
-                    <motion.div
-                      key={block.id}
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      transition={{ duration: 0.15 }}
-                      className={`${getBlockClasses(block)}${isCompact ? ' calendar-grid__block--compact' : isMedium ? ' calendar-grid__block--medium' : ''}`}
-                      style={{
-                        top: `${top}px`,
-                        left: layout.left,
-                        width: layout.width,
-                        height: `${height}px`,
-                        zIndex: layout.zIndex,
-                        cursor: block.readOnly ? 'pointer' : 'move',
-                      }}
-                      onMouseDown={(e) => handleBlockMouseDown(e, block)}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onBlockClick(block);
-                      }}
-                    >
-                      <div className="calendar-grid__block-label">{getBlockLabel(block)}</div>
-                      <div className="calendar-grid__block-title">
-                        {block.name || block.title}
-                      </div>
-                      {!isCompact && (
-                        <div className="calendar-grid__block-time">
-                          {minutesToTimeString(startMinutes)} – {minutesToTimeString(endMinutes)}
-                        </div>
-                      )}
+                {visibleBlocksForDay(blocksByDay[day.dayNumber])
+                  .map((block) => {
+                    const geometry = computeBlockGeometry(block, TIME_START, TIME_END, minuteHeightPx);
+                    if (!geometry) return null;
 
-                      {!block.readOnly && (
-                        <>
-                          <div
-                            className="calendar-grid__resize-handle calendar-grid__resize-handle--top"
-                            onMouseDown={(e) => handleResizeMouseDown(e, block, 'top')}
-                          />
-                          <div
-                            className="calendar-grid__resize-handle calendar-grid__resize-handle--bottom"
-                            onMouseDown={(e) => handleResizeMouseDown(e, block, 'bottom')}
-                          />
-                        </>
-                      )}
-                    </motion.div>
-                  );
-                })}
+                    const layout = getBlockLayout(block);
+                    const recovery = isRecoveryBlock(block);
+                  const buffer = isBufferBlock(block);
+                  const morningRoutine = isMorningBufferBlock(block);
+                  const tier = recovery || buffer
+                    ? 'recovery'
+                    : blockSizeTier(geometry.height);
+                  const showLabel = tier !== 'micro';
+                  const showDuration = tier === 'normal' || tier === 'medium';
+                  const title = morningRoutine
+                    ? (block.name || block.title || 'Morning Routine')
+                    : (block.name || block.title || '');
+                    const durationLabel = formatBlockDuration(geometry.duration);
+                    const timeRange = formatDisplayTimeRange(geometry.start, geometry.end);
 
-              {dragging && dragging.day === day.dayNumber && (
-                <div
-                  className="calendar-grid__drag-preview"
-                  style={{
-                    top: `${getTopFromMinutes(dragging.startMinutes)}px`,
-                    height: `${(dragging.currentMinutes - dragging.startMinutes) * MINUTE_HEIGHT}px`,
-                    left: `${BLOCK_INSET}px`,
-                    right: `${BLOCK_INSET}px`,
-                  }}
-                />
-              )}
+                    return (
+                      <motion.div
+                        key={block.id}
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        transition={{ duration: 0.12 }}
+                        className={getBlockClasses(block, tier, recovery)}
+                        style={{
+                          top: `${geometry.top}px`,
+                          left: layout.left,
+                          width: layout.width,
+                          height: `${geometry.height}px`,
+                          zIndex: layout.zIndex,
+                          cursor: block.readOnly ? 'pointer' : 'move',
+                        }}
+                        title={`${title} · ${timeRange} (${durationLabel})`}
+                        onMouseDown={(e) => handleBlockMouseDown(e, block)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onBlockClick(block);
+                        }}
+                      >
+                        {showLabel && (
+                          <div className="calendar-grid__block-label">{getBlockLabel(block, recovery)}</div>
+                        )}
+                        <div className="calendar-grid__block-title">{title}</div>
+                        {showDuration && (
+                          <div className="calendar-grid__block-time">{durationLabel}</div>
+                        )}
+
+                        {!block.readOnly && tier !== 'micro' && (
+                          <>
+                            <div
+                              className="calendar-grid__resize-handle calendar-grid__resize-handle--top"
+                              onMouseDown={(e) => handleResizeMouseDown(e, block, 'top')}
+                            />
+                            <div
+                              className="calendar-grid__resize-handle calendar-grid__resize-handle--bottom"
+                              onMouseDown={(e) => handleResizeMouseDown(e, block, 'bottom')}
+                            />
+                          </>
+                        )}
+                      </motion.div>
+                    );
+                  })}
+
+                {dragging && dragging.day === day.dayNumber && (
+                  <div
+                    className="calendar-grid__drag-preview"
+                    style={{
+                      top: `${getTopFromMinutes(dragging.startMinutes)}px`,
+                      height: `${(dragging.currentMinutes - dragging.startMinutes) * minuteHeightPx}px`,
+                      left: `${BLOCK_INSET}px`,
+                      right: `${BLOCK_INSET}px`,
+                    }}
+                  />
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
+        </div>
       </div>
     </div>
   );

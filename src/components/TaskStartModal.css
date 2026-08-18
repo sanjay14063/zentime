@@ -1,0 +1,96 @@
+.task-start-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-4);
+  background: rgba(8, 12, 20, 0.52);
+  backdrop-filter: blur(8px);
+}
+
+.task-start-modal {
+  width: min(640px, 100%);
+  padding: var(--spacing-6);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-color-strong, var(--border-color));
+  background: var(--surface-card, var(--secondary-bg));
+  box-shadow: var(--shadow-lg);
+  color: var(--text-color);
+}
+
+.task-start-modal__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--spacing-4);
+  margin-bottom: var(--spacing-5);
+}
+
+.task-start-modal__eyebrow {
+  font-size: var(--font-size-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: var(--spacing-1);
+  font-weight: var(--font-weight-semibold);
+}
+
+.task-start-modal__title {
+  margin: 0;
+  font-size: var(--font-size-2xl);
+  line-height: var(--line-height-tight);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-color-dark);
+}
+
+.task-start-modal__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--spacing-3);
+  margin-bottom: var(--spacing-5);
+}
+
+.task-start-modal__stat {
+  padding: var(--spacing-4);
+  border-radius: var(--radius-lg);
+  background: var(--surface-inset, var(--tertiary-bg));
+  border: 1px solid var(--border-color);
+}
+
+.task-start-modal__stat-label {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  margin-bottom: var(--spacing-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.task-start-modal__stat-value {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--text-color-dark);
+}
+
+.task-start-modal__actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--spacing-3);
+}
+
+.task-start-modal__delay-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--spacing-2);
+  margin-bottom: var(--spacing-3);
+}
+
+@media (max-width: 480px) {
+  .task-start-modal__actions {
+    grid-template-columns: 1fr;
+  }
+}

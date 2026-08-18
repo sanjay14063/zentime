@@ -59,7 +59,7 @@ main > * {
 }
 
 .loading-screen p {
-  font-size: 14px;
+  font-size: var(--font-size-sm);
   color: var(--text-color-light);
 }
 

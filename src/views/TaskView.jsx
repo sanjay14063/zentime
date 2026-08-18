@@ -19,12 +19,17 @@ import TaskManager from '../components/TaskManager';
 import FocusMode from '../components/FocusMode';
 import TaskStartModal from '../components/TaskStartModal';
 import { usePriorityEngine } from '../hooks/usePriorityEngine';
-import { getPriorityLabel, updateTaskInferences } from '../services/priorityEngine';
+import { getPriorityLabel, getUserPriorityLabel, updateTaskInferences } from '../services/priorityEngine';
 import { getCurrentEnergy } from '../services/energyAwareness';
 import { normalizeTaskFromDb, serializeTaskForDb, TASK_STATUS } from '../services/normalization';
+import {
+  buildTaskCompletionMetadata,
+  captureEstimateMetadataForTask,
+} from '../services/taskExecutionMetadata';
+import { completeAllSubtasks, serializeSubtasks } from '../services/subtasks';
 import { useAppState } from '../state/appState';
 import { useToast } from '../contexts/ToastContext';
-import { completeTask, skipTask, startTask } from '../services/executionEngine';
+import { completeTask, restoreTask, skipTask, startTask } from '../services/executionEngine';
 import {
   buildTaskBehaviorUpdate,
   saveActionCue,
@@ -159,7 +164,7 @@ const TaskView = () => {
     () =>
       tasks
         .filter((t) => t.status !== TASK_STATUS.COMPLETED && !t.completed)
-        .map((t) => `${t.id}:${Math.round(t.priorityScore || 0)}`)
+        .map((t) => `${t.id}:${Math.round(t.priorityScore || 0)}:${t.priority ?? 3}`)
         .join('|'),
     [tasks]
   );
@@ -349,13 +354,38 @@ const TaskView = () => {
   const addTask = async (taskData) => {
     if (!currentUser) return null;
     try {
+      const estimateMeta = Number.isFinite(Number(taskData.estimatedDuration))
+        && (taskData.durationSource === 'USER' || !taskData.durationSource)
+        ? {
+          estimateSource: 'USER',
+          estimateConfidence: taskData.durationConfidence ?? 'HIGH',
+        }
+        : captureEstimateMetadataForTask(taskData);
+
       const docRef = await addDoc(collection(db, 'tasks'), {
-        ...serializeTaskForDb({ ...taskData, status: TASK_STATUS.PENDING }, currentUser.uid),
+        ...serializeTaskForDb({
+          ...taskData,
+          ...estimateMeta,
+          status: TASK_STATUS.PENDING,
+        }, currentUser.uid),
       });
       return docRef.id;
     } catch (error) {
       console.error('Error adding task: ', error);
       return null;
+    }
+  };
+
+  const updateTaskFields = async (taskId, fields) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'tasks', taskId), {
+        ...fields,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error('Error updating task fields: ', error);
+      throw error;
     }
   };
 
@@ -381,13 +411,19 @@ const TaskView = () => {
 
   const setTaskCompletion = async (taskId, completed) => {
     if (!currentUser) return;
+    const task = tasks.find((item) => item.id === taskId);
+    if (!task) return;
+
+    const completionMeta = buildTaskCompletionMetadata(task, { completed });
+    const engineState = completed ? completeTask(taskId) : restoreTask(taskId);
+    dispatchRef.current({ type: 'SET_EXECUTION_STATE', payload: engineState });
+
     const taskRef = doc(db, 'tasks', taskId);
-    await updateDoc(taskRef, {
-      completed,
-      status: completed ? TASK_STATUS.COMPLETED : TASK_STATUS.PENDING,
-      completedAt: completed ? new Date().toISOString() : null,
-      updatedAt: new Date().toISOString(),
-    });
+    const payload = { ...completionMeta };
+    if (completed && task.subtasks?.length) {
+      payload.subtasks = serializeSubtasks(completeAllSubtasks(task.subtasks));
+    }
+    await updateDoc(taskRef, payload);
   };
 
   const toggleTaskComplete = async (taskId, options = {}) => {
@@ -548,7 +584,10 @@ const TaskView = () => {
                 Start with: {nextTask.task.title}
               </div>
               <div className="task-workspace__recommendation-meta">
-                {nextTask.explanation} · {getPriorityLabel(nextTask.priorityScore)}
+                {nextTask.explanation} · {getUserPriorityLabel(nextTask.task.priority)}
+                {showPriorityExplanations && Number.isFinite(nextTask.priorityScore) && (
+                  <> · Score {Math.round(nextTask.priorityScore)}</>
+                )}
               </div>
             </div>
             <button
@@ -589,6 +628,7 @@ const TaskView = () => {
           onDeleteTask={deleteTask}
           onToggleComplete={toggleTaskComplete}
           onStartFocusMode={handleRequestStart}
+          onUpdateTaskFields={updateTaskFields}
           onReorderTasks={reorderTasks}
           allPriorities={allPriorities}
           showPriorityExplanations={showPriorityExplanations}
@@ -615,10 +655,10 @@ const TaskView = () => {
 
             await updateDoc(doc(db, 'tasks', task.id), {
               ...buildTaskBehaviorUpdate(task, completed ? 'complete' : 'delay', completed ? {} : { delayMinutes: 15 }),
-              completed,
-              status: completed ? TASK_STATUS.COMPLETED : TASK_STATUS.PENDING,
-              completedAt: completed ? new Date().toISOString() : null,
-              updatedAt: new Date().toISOString(),
+              ...buildTaskCompletionMetadata(task, { completed }),
+              ...(completed && task.subtasks?.length
+                ? { subtasks: serializeSubtasks(completeAllSubtasks(task.subtasks)) }
+                : {}),
             });
 
             if (completed) {

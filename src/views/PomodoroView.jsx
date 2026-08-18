@@ -1,55 +1,184 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { usePriorityEngine } from '../hooks/usePriorityEngine';
-import { getNextBestTask } from '../services/priorityEngine';
-import { startTask } from '../services/executionEngine';
-import { getCurrentEnergy, getAdaptivePomodoroLength } from '../services/energyAwareness';
-import { db, auth } from '../firebase/config';
-import { collection, doc, query, updateDoc, where, onSnapshot } from 'firebase/firestore';
-import { onAuthStateChanged } from 'firebase/auth';
+import { format } from 'date-fns';
+import { getAdaptivePomodoroLength } from '../services/energyAwareness';
 import Pomodoro from '../components/Pomodoro';
 import { usePomodoro } from '../contexts/PomodoroContext';
-import { HiArrowRight } from 'react-icons/hi';
 import { useAppState } from '../state/appState';
-import { buildTaskBehaviorUpdate } from '../services/taskBehaviorEngine';
+import { useExecution } from '../contexts/ExecutionContext';
+import { useExecutionActions } from '../hooks/useExecutionActions';
 import { useToast } from '../contexts/ToastContext';
+import { formatDisplayTime, formatDisplayTimeRange } from '../services/normalization';
+import { formatBlockDuration } from '../services/calendarBlockLayout';
+import { getTodayBlocks } from '../execution/adapters/executionBlockAwareness.js';
+import { ExecutionBlockType } from '../execution/models/ExecutionBlock.ts';
+import { toLocalDateKey } from '../services/dayPlanner';
+import { isSleepBlock } from '../execution/adapters/blockSemantics.js';
 import './PomodoroView.css';
 
-const SWITCH_COOLDOWN_MS = 10 * 60 * 1000;
+function resolveProjectLabel(task, projects) {
+  if (!task?.projectId || !(projects instanceof Map)) return null;
+  return projects.get(task.projectId)?.name ?? null;
+}
+
+function formatBlockSchedule(block) {
+  if (!block || block.startMinutes == null || block.endMinutes == null) return null;
+  return formatDisplayTimeRange(block.startMinutes, block.endMinutes);
+}
+
+function getProtectedStatusLabel(blockAwareness) {
+  if (blockAwareness.inSleepWindow) return 'Sleep';
+  const block = blockAwareness.currentProtectedBlock;
+  if (!block) return 'Recovery';
+  if (isSleepBlock(block)) return 'Sleep';
+  const title = String(block.title ?? block.name ?? '').trim();
+  if (title) return title;
+  const category = String(block.category ?? '').toLowerCase();
+  if (category === 'lunch') return 'Lunch';
+  if (category === 'morning_buffer') return 'Morning routine';
+  if (category === 'wind_down') return 'Wind down';
+  return 'Break';
+}
+
+function ContextRow({ label, title, meta, active = false }) {
+  if (!title) return null;
+  return (
+    <div className={`pomodoro-context-row${active ? ' pomodoro-context-row--active' : ''}`}>
+      <span className="pomodoro-context-row__label">{label}</span>
+      <div className="pomodoro-context-row__body">
+        <span className="pomodoro-context-row__title">{title}</span>
+        {meta && <span className="pomodoro-context-row__meta">{meta}</span>}
+      </div>
+    </div>
+  );
+}
 
 const PomodoroView = () => {
-  const { isRunning, currentSessionType, settings, setSettings } = usePomodoro();
-  const { state, dispatch } = useAppState();
+  const {
+    isRunning,
+    currentSessionType,
+    timeRemaining,
+    sessionCount,
+    sessionStartedAt,
+    settings,
+    setSettings,
+    startTimer,
+    pauseTimer,
+    resetTimer,
+    endSession,
+    returnToFocusIdle,
+    quickStartFocus,
+  } = usePomodoro();
+  const { state } = useAppState();
   const { show: showToast } = useToast();
+  const {
+    projects,
+    tasks,
+    timeline,
+    currentEnergy,
+    currentTask,
+    nextTask,
+    blockAwareness,
+    recentSessions,
+  } = useExecution();
+  const { startPomodoroForTask } = useExecutionActions();
 
-  const [currentUser, setCurrentUser] = useState(null);
-  const [energyCheckIns, setEnergyCheckIns] = useState([]);
   const [selectedTask, setSelectedTask] = useState(null);
-  const [switchCooldowns, setSwitchCooldowns] = useState({});
+  const didNormalizeSessionRef = useRef(false);
 
-  const currentEnergy = getCurrentEnergy(energyCheckIns);
-  const { nextTask, tasks, recentSessions, context } = usePriorityEngine({ currentEnergy });
+  const inNonExecutableWindow = Boolean(
+    blockAwareness.inSleepWindow || blockAwareness.currentProtectedBlock
+  );
+  const activeExecutableTask = !inNonExecutableWindow && currentTask ? currentTask : null;
+  const nextExecutableBlock = blockAwareness.nextBlock ?? null;
+  const nextExecutableTask = nextTask ?? null;
+  const protectedLabel = getProtectedStatusLabel(blockAwareness);
 
-  useEffect(() => onAuthStateChanged(auth, setCurrentUser), []);
+  const timerTask = useMemo(() => {
+    if (isRunning) {
+      return state.activeTask || selectedTask || activeExecutableTask;
+    }
+    return selectedTask || activeExecutableTask;
+  }, [isRunning, state.activeTask, selectedTask, activeExecutableTask]);
+
+  const focusingTaskId = activeExecutableTask?.id
+    ?? (isRunning ? timerTask?.id : null)
+    ?? null;
+
+  const headerTask = activeExecutableTask || (isRunning && timerTask ? timerTask : null);
+  const headerBlock = useMemo(() => {
+    if (!headerTask) return null;
+    if (blockAwareness.currentBlock?.taskId === headerTask.id) {
+      return blockAwareness.currentBlock;
+    }
+    if (nextExecutableBlock?.taskId === headerTask.id) {
+      return nextExecutableBlock;
+    }
+    return null;
+  }, [headerTask, blockAwareness.currentBlock, nextExecutableBlock]);
+
+  const todayKey = toLocalDateKey(new Date());
+  const todayMetrics = useMemo(() => {
+    const plannedIds = new Set(
+      getTodayBlocks(timeline, todayKey)
+        .filter((block) => block.type === ExecutionBlockType.TASK && block.taskId)
+        .map((block) => block.taskId)
+    );
+
+    let completed = 0;
+    for (const id of plannedIds) {
+      const task = tasks.find((item) => item.id === id);
+      const liveComplete = state.executionState[id]?.status === 'completed';
+      const dbComplete = task?.completed || task?.status === 'completed';
+      if (liveComplete || dbComplete) completed += 1;
+    }
+
+    return {
+      planned: plannedIds.size,
+      completed,
+      remaining: Math.max(0, plannedIds.size - completed),
+    };
+  }, [timeline, todayKey, tasks, state.executionState]);
 
   useEffect(() => {
-    if (!currentUser) return undefined;
-    const q = query(collection(db, 'energy_checkins'), where('userId', '==', currentUser.uid));
-    return onSnapshot(q, (snapshot) => {
-      setEnergyCheckIns(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
-        .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)));
-    });
-  }, [currentUser]);
+    if (didNormalizeSessionRef.current) return;
+    didNormalizeSessionRef.current = true;
+    if (!isRunning && currentSessionType !== 'focus') {
+      returnToFocusIdle();
+    }
+  }, [isRunning, currentSessionType, returnToFocusIdle]);
+
+  // Clear stale paused state when timer was synced back to full duration
+  useEffect(() => {
+    if (
+      !isRunning
+      && sessionStartedAt
+      && currentSessionType === 'focus'
+      && timeRemaining >= settings.focusDuration
+    ) {
+      returnToFocusIdle();
+    }
+  }, [isRunning, sessionStartedAt, currentSessionType, timeRemaining, settings.focusDuration, returnToFocusIdle]);
 
   useEffect(() => {
-    if (nextTask && !selectedTask) setSelectedTask(nextTask.task);
-  }, [nextTask, selectedTask]);
+    if (isRunning && state.activeTask) {
+      setSelectedTask(state.activeTask);
+      return;
+    }
+    if (activeExecutableTask) {
+      setSelectedTask(activeExecutableTask);
+      return;
+    }
+    if (!isRunning) {
+      setSelectedTask(null);
+    }
+  }, [activeExecutableTask, isRunning, state.activeTask]);
 
   const adaptiveLength = useMemo(() => {
-    if (!selectedTask) return Math.round(settings.focusDuration / 60);
-    const recentTaskSessions = recentSessions?.filter((s) => s.taskId === selectedTask.id) || [];
-    return getAdaptivePomodoroLength(selectedTask, currentEnergy, recentTaskSessions);
-  }, [selectedTask, recentSessions, currentEnergy, settings.focusDuration]);
+    if (!timerTask) return Math.round(settings.focusDuration / 60);
+    const recentTaskSessions = recentSessions?.filter((s) => s.taskId === timerTask.id) || [];
+    return getAdaptivePomodoroLength(timerTask, currentEnergy, recentTaskSessions);
+  }, [timerTask, recentSessions, currentEnergy, settings.focusDuration]);
 
   const pomodoroSettings = useMemo(() => ({
     workDuration: adaptiveLength,
@@ -62,7 +191,7 @@ const PomodoroView = () => {
   }), [adaptiveLength, settings]);
 
   useEffect(() => {
-    if (!selectedTask) return;
+    if (!timerTask || currentSessionType !== 'focus') return;
     const shouldSync = !isRunning || currentSessionType === 'focus';
     setSettings({
       focusDuration: adaptiveLength * 60,
@@ -73,35 +202,92 @@ const PomodoroView = () => {
       autoStartPomodoros: settings.autoStartPomodoros,
       soundEnabled: settings.soundEnabled,
     }, { syncTimeRemaining: shouldSync && !isRunning });
-  }, [adaptiveLength, selectedTask, isRunning, currentSessionType, setSettings, settings]);
+  }, [adaptiveLength, timerTask, isRunning, currentSessionType, setSettings, settings]);
 
-  const switchCandidate = useMemo(() => {
-    const now = Date.now();
-    const activeTaskId = state.currentTaskId || selectedTask?.id;
-    const pool = tasks.filter((t) =>
-      t.id && t.id !== activeTaskId && !t.completed && t.status !== 'completed' && !t.isBlocked
-      && Number(switchCooldowns[t.id] || 0) <= now
-    );
-    return getNextBestTask(pool.length ? pool : tasks.filter((t) => t.id !== activeTaskId && !t.completed), context);
-  }, [tasks, selectedTask?.id, state.currentTaskId, switchCooldowns, context]);
+  const handleStartFocus = async () => {
+    if (inNonExecutableWindow) {
+      showToast('Timer started', { soundEvent: 'timer_start', duration: 1500 });
+      startTimer();
+      return;
+    }
 
-  const handleSwitchTask = async () => {
-    const candidate = switchCandidate;
-    if (!candidate?.task || candidate.blocked) return;
-    const switchedAway = state.currentTaskId || selectedTask?.id;
-    if (switchedAway && switchedAway !== candidate.task.id) {
-      setSwitchCooldowns((c) => ({ ...c, [switchedAway]: Date.now() + SWITCH_COOLDOWN_MS }));
+    const task = timerTask || activeExecutableTask;
+    if (!task) {
+      showToast('Focus started', { soundEvent: 'timer_start', duration: 1500 });
+      startTimer();
+      return;
     }
-    setSelectedTask(candidate.task);
-    const engineState = startTask(candidate.task.id);
-    dispatch({ type: 'SET_EXECUTION_STATE', payload: engineState });
-    showToast(`Now focusing on ${candidate.task.title}`, { soundEvent: 'timer_start', duration: 1800 });
-    try {
-      await updateDoc(doc(db, 'tasks', candidate.task.id), buildTaskBehaviorUpdate(candidate.task, 'start'));
-    } catch (error) {
-      console.error('Error switching task:', error);
-    }
+
+    await startPomodoroForTask(task);
+    setSelectedTask(task);
+    startTimer();
+    showToast(`Focus started: ${task.title}`, { soundEvent: 'timer_start', duration: 1800 });
   };
+
+  const handleStartEarly = async () => {
+    if (!nextExecutableTask || inNonExecutableWindow) return;
+    await startPomodoroForTask(nextExecutableTask);
+    setSelectedTask(nextExecutableTask);
+    startTimer();
+    showToast(`Focus started: ${nextExecutableTask.title}`, { soundEvent: 'timer_start', duration: 1800 });
+  };
+
+  const handleFinishSession = () => {
+    endSession();
+    showToast('Session ended', { sound: false, duration: 1600 });
+  };
+
+  const currentSchedule = formatBlockSchedule(headerBlock);
+  const nextSchedule = formatBlockSchedule(nextExecutableBlock);
+  const currentContextLabel = headerTask ? resolveProjectLabel(headerTask, projects) : null;
+  const nextStartLabel = nextExecutableBlock?.startMinutes != null
+    ? formatDisplayTime(nextExecutableBlock.startMinutes)
+    : null;
+
+  const blockDurationLabel = headerBlock
+    ? formatBlockDuration(headerBlock.endMinutes - headerBlock.startMinutes)
+    : null;
+
+  const totalSessionSeconds = currentSessionType === 'focus'
+    ? settings.focusDuration
+    : currentSessionType === 'shortBreak'
+      ? settings.shortBreakDuration
+      : settings.longBreakDuration;
+  const sessionProgress = totalSessionSeconds > 0
+    ? Math.round(((totalSessionSeconds - timeRemaining) / totalSessionSeconds) * 100)
+    : 0;
+
+  const sessionModeLabel = currentSessionType === 'focus'
+    ? 'Focus'
+    : currentSessionType === 'shortBreak'
+      ? 'Short break'
+      : 'Long break';
+
+  const sessionLengthLabel = `${Math.round(totalSessionSeconds / 60)} min`;
+
+  const isPausedMidSession = !isRunning
+    && sessionStartedAt != null
+    && timeRemaining > 0
+    && timeRemaining < totalSessionSeconds;
+
+  const showResume = isPausedMidSession;
+  const showStart = !isRunning && !isPausedMidSession;
+  const startButtonLabel = inNonExecutableWindow || !(timerTask || activeExecutableTask)
+    ? 'Start Timer'
+    : 'Start Focus';
+
+  const showIdleState = !inNonExecutableWindow && !activeExecutableTask && !isRunning;
+  const showEmptyDay = todayMetrics.planned === 0 && !nextExecutableTask && !activeExecutableTask;
+
+  const nextFocusLine = nextExecutableTask
+    ? `${nextExecutableTask.title}${nextStartLabel ? ` · ${nextStartLabel}` : ''}`
+    : null;
+
+  const taskMetaParts = [
+    currentContextLabel,
+    currentSchedule,
+    blockDurationLabel,
+  ].filter(Boolean);
 
   return (
     <motion.div
@@ -111,47 +297,212 @@ const PomodoroView = () => {
       transition={{ duration: 0.3 }}
     >
       <header className="pomodoro-page__header">
+        <span className="pomodoro-page__eyebrow">Execution</span>
         <h1 className="pomodoro-page__title">Focus</h1>
+        <p className="pomodoro-page__date">{format(new Date(), 'EEEE, MMMM d')}</p>
       </header>
 
-      <div className="pomodoro-page__layout">
-        <div className="pomodoro-page__timer">
-          <Pomodoro
-            settings={pomodoroSettings}
-            currentTaskTitle={selectedTask?.title}
-          />
-        </div>
-
-        {selectedTask && (
-          <aside className="pomodoro-page__task">
-            <div className="pomodoro-task-card">
-              <span className="pomodoro-task-card__label">Current task</span>
-              <h2 className="pomodoro-task-card__title">{selectedTask.title}</h2>
-              {selectedTask.outcome && (
-                <p className="pomodoro-task-card__outcome">{selectedTask.outcome}</p>
-              )}
-              <div className="pomodoro-task-card__meta">
-                {adaptiveLength} min session
-                {isRunning && currentSessionType === 'focus' && (
-                  <span className="badge badge--primary">Active</span>
+      <div className="pomodoro-page__grid">
+        <section className="pomodoro-page__primary">
+          <div className="pomodoro-workspace">
+            {inNonExecutableWindow ? (
+              <div className="pomodoro-workspace__hero pomodoro-workspace__hero--muted">
+                <span className="pomodoro-workspace__hero-label">{protectedLabel}</span>
+                {nextFocusLine && (
+                  <p className="pomodoro-workspace__hero-meta">
+                    Next focus · {nextFocusLine}
+                  </p>
                 )}
               </div>
-              {nextTask?.explanation && (
-                <p className="pomodoro-task-card__why">{nextTask.explanation}</p>
-              )}
-              {switchCandidate?.task && (
+            ) : headerTask && currentSessionType === 'focus' ? (
+              <div className="pomodoro-workspace__hero">
+                <span className="pomodoro-workspace__hero-label">Current task</span>
+                <h2 className="pomodoro-workspace__hero-title">{headerTask.title}</h2>
+                {taskMetaParts.length > 0 && (
+                  <p className="pomodoro-workspace__hero-meta">{taskMetaParts.join(' · ')}</p>
+                )}
+              </div>
+            ) : showIdleState ? (
+              <div className="pomodoro-workspace__hero pomodoro-workspace__hero--muted">
+                <span className="pomodoro-workspace__hero-label">No task scheduled right now</span>
+                {nextFocusLine && (
+                  <p className="pomodoro-workspace__hero-meta">Up next · {nextFocusLine}</p>
+                )}
+              </div>
+            ) : showEmptyDay ? (
+              <div className="pomodoro-workspace__hero pomodoro-workspace__hero--muted">
+                <span className="pomodoro-workspace__hero-label">No focus task scheduled</span>
+                <p className="pomodoro-workspace__hero-meta">
+                  Add a task or wait for your next scheduled block.
+                </p>
+              </div>
+            ) : null}
+
+            <div className="pomodoro-timer-stage">
+              <Pomodoro
+                settings={pomodoroSettings}
+                variant="workspace"
+                showTaskTitle={false}
+                showControls={false}
+                showFooter={false}
+                showModeIndicator={false}
+                currentTaskTitle={timerTask?.title}
+              />
+              <div className="pomodoro-timer-stage__footer">
+                <span className={`pomodoro-timer-stage__badge pomodoro-timer-stage__badge--${currentSessionType}`}>
+                  {sessionModeLabel}
+                </span>
+                {isRunning && <span className="pomodoro-timer-stage__status">Running</span>}
+                {!isRunning && isPausedMidSession && (
+                  <span className="pomodoro-timer-stage__status">Paused</span>
+                )}
+              </div>
+            </div>
+
+            <div className="pomodoro-actions">
+              <div className="pomodoro-actions__toolbar">
+                {showStart && (
+                  <button
+                    className="pomodoro-actions__btn pomodoro-actions__btn--primary"
+                    type="button"
+                    onClick={handleStartFocus}
+                  >
+                    {startButtonLabel}
+                  </button>
+                )}
+                {isRunning && (
+                  <>
+                    <button
+                      className="pomodoro-actions__btn pomodoro-actions__btn--primary"
+                      type="button"
+                      onClick={pauseTimer}
+                    >
+                      Pause
+                    </button>
+                    <button
+                      className="pomodoro-actions__btn pomodoro-actions__btn--secondary"
+                      type="button"
+                      onClick={handleFinishSession}
+                    >
+                      Finish session
+                    </button>
+                  </>
+                )}
+                {showResume && (
+                  <>
+                    <button
+                      className="pomodoro-actions__btn pomodoro-actions__btn--primary"
+                      type="button"
+                      onClick={() => {
+                        showToast('Focus resumed', { soundEvent: 'timer_start', duration: 1400 });
+                        startTimer();
+                      }}
+                    >
+                      Resume
+                    </button>
+                    <button
+                      className="pomodoro-actions__btn pomodoro-actions__btn--secondary"
+                      type="button"
+                      onClick={handleFinishSession}
+                    >
+                      Finish session
+                    </button>
+                  </>
+                )}
+                {showIdleState && nextExecutableTask && !inNonExecutableWindow && (
+                  <button
+                    className="pomodoro-actions__btn pomodoro-actions__btn--secondary"
+                    type="button"
+                    onClick={handleStartEarly}
+                  >
+                    Start early
+                  </button>
+                )}
+                {!isRunning && currentSessionType === 'focus' && timeRemaining === totalSessionSeconds && (
+                  <button
+                    type="button"
+                    className="pomodoro-actions__btn pomodoro-actions__btn--secondary"
+                    onClick={() => {
+                      showToast('5-minute sprint', { soundEvent: 'timer_start', duration: 1500 });
+                      quickStartFocus(5 * 60);
+                    }}
+                  >
+                    5 min sprint
+                  </button>
+                )}
                 <button
-                  className="btn btn-ghost btn-sm pomodoro-task-card__switch"
-                  onClick={handleSwitchTask}
                   type="button"
+                  className="pomodoro-actions__btn pomodoro-actions__btn--secondary"
+                  onClick={resetTimer}
                 >
-                  <HiArrowRight className="icon icon-sm" />
-                  Switch task
+                  Reset
                 </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside className="pomodoro-page__secondary">
+          <div className="pomodoro-panel">
+            <div className="pomodoro-panel__block">
+              <span className="pomodoro-panel__heading">Today</span>
+              <ul className="pomodoro-panel__stats">
+                <li className="pomodoro-panel__stat">
+                  <span className="pomodoro-panel__stat-dot pomodoro-panel__stat-dot--done" />
+                  {todayMetrics.completed} completed
+                </li>
+                {activeExecutableTask && (
+                  <li className="pomodoro-panel__stat pomodoro-panel__stat--active">
+                    <span className="pomodoro-panel__stat-dot pomodoro-panel__stat-dot--current" />
+                    Current task
+                  </li>
+                )}
+                {todayMetrics.remaining > 0 && (
+                  <li className="pomodoro-panel__stat">
+                    <span className="pomodoro-panel__stat-dot pomodoro-panel__stat-dot--pending" />
+                    {todayMetrics.remaining} remaining
+                  </li>
+                )}
+              </ul>
+            </div>
+
+            <div className="pomodoro-panel__block">
+              <ContextRow
+                label="Current"
+                title={activeExecutableTask?.title ?? (inNonExecutableWindow ? protectedLabel : '—')}
+                meta={activeExecutableTask ? (currentSchedule ?? blockDurationLabel) : null}
+                active={Boolean(activeExecutableTask)}
+              />
+
+              {nextExecutableTask && nextExecutableBlock?.taskId !== focusingTaskId && (
+                <ContextRow
+                  label="Next"
+                  title={nextExecutableTask.title}
+                  meta={nextSchedule ?? nextStartLabel}
+                />
               )}
             </div>
-          </aside>
-        )}
+
+            <div className="pomodoro-panel__block">
+              <span className="pomodoro-panel__heading">Session</span>
+              <div className="pomodoro-panel__session">
+                <div className="pomodoro-panel__session-row">
+                  <span className="pomodoro-panel__session-mode">{sessionModeLabel}</span>
+                  <span className="pomodoro-panel__session-length">{sessionLengthLabel}</span>
+                </div>
+                <div className="pomodoro-panel__progress">
+                  <div
+                    className="pomodoro-panel__progress-fill"
+                    style={{ width: `${sessionProgress}%` }}
+                  />
+                </div>
+                <span className="pomodoro-panel__session-meta">
+                  Session {sessionCount + (isRunning ? 1 : 0)} · {sessionProgress}% complete
+                </span>
+              </div>
+            </div>
+          </div>
+        </aside>
       </div>
     </motion.div>
   );

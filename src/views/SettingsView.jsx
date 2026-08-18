@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
@@ -22,6 +22,12 @@ import {
   saveLocalePreferences,
   defaultLocalePreferences,
 } from '../services/userPreferences';
+import {
+  loadSchedulingPreferences,
+  saveSchedulingPreferences,
+  schedulingPreferencesToEngineSettings,
+} from '../services/schedulingPreferences';
+import ExecutionIntensitySelector from '../components/ExecutionIntensitySelector';
 import { playSound, SOUND_EVENTS } from '../services/soundEngine';
 
 const SettingsView = () => {
@@ -46,6 +52,20 @@ const SettingsView = () => {
   });
 
   const [localePrefs, setLocalePrefs] = useState(() => loadLocalePreferences());
+  const [schedulingPrefs, setSchedulingPrefs] = useState(() => loadSchedulingPreferences());
+  const [savedSchedulingPrefs, setSavedSchedulingPrefs] = useState(() => loadSchedulingPreferences());
+
+  const schedulingDirty = useMemo(
+    () => JSON.stringify(schedulingPrefs) !== JSON.stringify(savedSchedulingPrefs),
+    [schedulingPrefs, savedSchedulingPrefs],
+  );
+
+  useEffect(() => {
+    if (activeTab !== 'scheduling') return;
+    const persisted = loadSchedulingPreferences();
+    setSchedulingPrefs(persisted);
+    setSavedSchedulingPrefs(persisted);
+  }, [activeTab]);
 
   useEffect(() => {
     setPomodoroSettings({
@@ -173,6 +193,12 @@ const SettingsView = () => {
   const saveLocaleSettings = () => {
     saveLocalePreferences(localePrefs);
     showMessage('success', 'Date & time preferences saved');
+  };
+
+  const saveSchedulingSettings = () => {
+    saveSchedulingPreferences(schedulingPrefs);
+    setSavedSchedulingPrefs({ ...schedulingPrefs });
+    showMessage('success', 'Scheduling preferences saved');
   };
 
   const previewSound = () => {
@@ -814,6 +840,133 @@ const SettingsView = () => {
                 <button type="button" className="zen-btn zen-btn--primary" onClick={saveLocaleSettings} style={{ width: 'fit-content' }}>
                   Save preferences
                 </button>
+              </div>
+            </motion.div>
+          )}
+
+          {activeTab === 'scheduling' && (
+            <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }}>
+              <div style={{ display: 'grid', gap: 'var(--spacing-6)', maxWidth: 520 }}>
+                <section style={{ display: 'grid', gap: 'var(--spacing-3)' }}>
+                  <div>
+                    <h2 style={{
+                      fontSize: '20px',
+                      fontWeight: 600,
+                      color: 'var(--text-color-dark)',
+                      margin: '0 0 var(--spacing-2) 0',
+                    }}>
+                      Execution intensity
+                    </h2>
+                    <p style={{
+                      fontSize: 13,
+                      color: 'var(--text-color-light)',
+                      margin: 0,
+                      lineHeight: 1.5,
+                    }}>
+                      Controls how aggressively ZenTime plans your available time.
+                    </p>
+                  </div>
+                  <ExecutionIntensitySelector
+                    value={schedulingPrefs.executionIntensity}
+                    onChange={(executionIntensity) => {
+                      setSchedulingPrefs((prefs) => ({ ...prefs, executionIntensity }));
+                    }}
+                  />
+                </section>
+
+                <section style={{
+                  display: 'grid',
+                  gap: 'var(--spacing-4)',
+                  paddingTop: 'var(--spacing-2)',
+                  borderTop: '1px solid var(--border-color)',
+                }}>
+                  <div>
+                    <h2 style={{
+                      fontSize: '20px',
+                      fontWeight: 600,
+                      color: 'var(--text-color-dark)',
+                      margin: '0 0 var(--spacing-2) 0',
+                    }}>
+                      Execution window
+                    </h2>
+                    <p style={{
+                      fontSize: 13,
+                      color: 'var(--text-color-light)',
+                      margin: 0,
+                      lineHeight: 1.5,
+                    }}>
+                      Derived from your Sleep commitment. Morning and wind-down buffers protect time before and after your usable execution hours.
+                    </p>
+                  </div>
+              <label style={{ display: 'grid', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
+                Morning Activation Buffer
+                  <select
+                    className="zen-input"
+                    value={schedulingPrefs.morningBufferMinutes}
+                    onChange={(e) => setSchedulingPrefs((p) => ({
+                      ...p,
+                      morningBufferMinutes: Number(e.target.value),
+                    }))}
+                  >
+                    <option value={0}>None</option>
+                    <option value={15}>15 minutes</option>
+                    <option value={30}>30 minutes</option>
+                    <option value={45}>45 minutes (default)</option>
+                    <option value={60}>60 minutes</option>
+                  </select>
+                </label>
+                <p style={{ fontSize: 13, color: 'var(--text-color-light)', margin: 0, maxWidth: 480 }}>
+                  Protected time after wake for breakfast, hygiene, and planning. Focus work begins when this buffer ends.
+                </p>
+                <label style={{ display: 'grid', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
+                  Wind-down buffer (minutes before sleep)
+                  <input
+                    className="zen-input"
+                    type="number"
+                    min={0}
+                    max={180}
+                    value={schedulingPrefs.windDownMinutes}
+                    onChange={(e) => setSchedulingPrefs((p) => ({
+                      ...p,
+                      windDownMinutes: Number(e.target.value),
+                    }))}
+                  />
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
+                  <input
+                    type="checkbox"
+                    checked={schedulingPrefs.enableWindDown}
+                    onChange={(e) => setSchedulingPrefs((p) => ({
+                      ...p,
+                      enableWindDown: e.target.checked,
+                    }))}
+                  />
+                  Protect wind-down period before sleep
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
+                  <input
+                    type="checkbox"
+                    checked={schedulingPrefs.showFullDay}
+                    onChange={(e) => setSchedulingPrefs((p) => ({
+                      ...p,
+                      showFullDay: e.target.checked,
+                    }))}
+                  />
+                  Show full day on timetable (24h-style range)
+                </label>
+                <button
+                  type="button"
+                  className="zen-btn zen-btn--primary"
+                  onClick={saveSchedulingSettings}
+                  disabled={!schedulingDirty}
+                  style={{
+                    width: 'fit-content',
+                    opacity: schedulingDirty ? 1 : 0.55,
+                  }}
+                >
+                  {schedulingDirty ? 'Save scheduling preferences' : 'Scheduling preferences saved'}
+                </button>
+                </section>
               </div>
             </motion.div>
           )}

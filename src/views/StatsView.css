@@ -42,7 +42,7 @@
 }
 
 .stats-hero__value {
-  font-size: 56px;
+  font-size: var(--font-size-4xl);
   font-weight: var(--font-weight-semibold);
   color: var(--text-color-dark);
   letter-spacing: var(--letter-spacing-tight);
@@ -166,7 +166,7 @@
 }
 
 .stats-bar__count {
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--text-muted);
   opacity: 0.7;
 }
@@ -185,7 +185,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 9px;
+  font-size: var(--font-size-xs);
   color: var(--text-muted);
   transition: transform var(--transition-fast);
 }
@@ -280,7 +280,7 @@
   }
 
   .stats-hero__value {
-    font-size: 44px;
+    font-size: var(--font-size-3xl);
   }
 
   .stats-heatmap {

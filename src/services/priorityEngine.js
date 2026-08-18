@@ -14,6 +14,57 @@ export const safeScore = (value, fallback = 0) => {
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
+/** @type {Record<string, number>} */
+const LEGACY_PRIORITY_MAP = {
+  critical: 5,
+  urgent: 5,
+  high: 4,
+  medium: 3,
+  normal: 3,
+  low: 2,
+  background: 1,
+  minimal: 1,
+};
+
+/**
+ * Normalize user-set priority (1–5) from numbers or legacy string values.
+ *
+ * @param {unknown} value
+ * @param {number} [fallback=3]
+ * @returns {number}
+ */
+export const normalizeUserPriority = (value, fallback = 3) => {
+  if (value == null || value === '') return fallback;
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (LEGACY_PRIORITY_MAP[lower] != null) return LEGACY_PRIORITY_MAP[lower];
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return clamp(Math.round(n), 1, 5);
+};
+
+/**
+ * Label for user-set priority (1–5).
+ *
+ * @param {unknown} priority
+ * @returns {string}
+ */
+export const getUserPriorityLabel = (priority) => {
+  const p = normalizeUserPriority(priority, 3);
+  if (p >= 5) return 'Critical';
+  if (p >= 4) return 'High';
+  if (p >= 3) return 'Medium';
+  if (p >= 2) return 'Low';
+  return 'Background';
+};
+
+/**
+ * Label for computed scheduler/priority-engine score (0–100).
+ *
+ * @param {number} scoreOrPriority
+ * @returns {string}
+ */
 export const getPriorityLabel = (scoreOrPriority) => {
   const score = safeScore(scoreOrPriority, 0);
   if (score >= 85) return 'Critical';
@@ -174,7 +225,7 @@ const calculateDeadlineScore = (task, currentTime) => {
 };
 
 const calculateImportanceScore = (task) => {
-  const p = safeScore(task.priority ?? task.personalImportance, 3);
+  const p = normalizeUserPriority(task.priority ?? task.personalImportance, 3);
   return clamp((p / 5) * 100, 0, 100);
 };
 
@@ -247,7 +298,7 @@ const generateExplanation = (topFactor, task, context, blockInfo) => {
       return `Due in ${daysUntil} day${daysUntil > 1 ? 's' : ''}`;
     }
     case 'importance':
-      return `${getPriorityLabel(safeScore(task.priority ?? task.personalImportance, 3) * 20)} priority`;
+      return `${getUserPriorityLabel(task.priority ?? task.personalImportance)} priority`;
     case 'project':
       return task.projectId ? 'Active project momentum' : 'Standalone task';
     case 'postponement':

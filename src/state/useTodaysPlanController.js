@@ -1,23 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { collection, doc, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, db } from '../firebase/config';
-import { usePriorityEngine } from '../hooks/usePriorityEngine';
-import { getCurrentEnergy } from '../services/energyAwareness';
 import { buildDayCommitmentEvents } from '../services/scheduleCommitments';
 import { generateSchedule, toLocalDateKey } from '../services/dayPlanner';
-import { startOfWeek } from 'date-fns';
 import { buildZenForecast } from '../services/zenForecast';
-import { completeTask, getCurrentTask, getExecutionState, getNextTask, skipTask, startTask } from '../services/executionEngine';
-import { buildTaskBehaviorUpdate } from '../services/taskBehaviorEngine';
-import { normalizeAnchor, normalizeTaskFromDb, normalizeTimetableBlock } from '../services/normalization';
+import { startTask } from '../services/executionEngine';
+import { normalizeAnchor } from '../services/normalization';
 import { connectAndSyncGoogleCalendar, refreshGoogleCalendar } from '../services/googleCalendar';
 import { useAppState } from './appState';
+import { useExecution } from '../contexts/ExecutionContext';
+import { useExecutionActions } from '../hooks/useExecutionActions';
+import { isExecutableTaskBlock } from '../execution/adapters/blockSemantics.js';
 
 export const useTodaysPlanController = () => {
   const [currentUser, setCurrentUser] = useState(null);
   const [plan, setPlan] = useState(null);
-  const [energyCheckIns, setEnergyCheckIns] = useState([]);
   const [googleCalendarEvents, setGoogleCalendarEvents] = useState([]);
   const [recurringAnchors, setRecurringAnchors] = useState([]);
   const [oneOffEvents, setOneOffEvents] = useState([]);
@@ -27,9 +25,22 @@ export const useTodaysPlanController = () => {
   const [calendarActionLoading, setCalendarActionLoading] = useState(false);
   const [calendarMessage, setCalendarMessage] = useState('');
   const [planMessage, setPlanMessage] = useState('');
-  const currentEnergy = getCurrentEnergy(energyCheckIns);
-  const { tasks, projects } = usePriorityEngine({ currentEnergy });
+
   const { dispatch } = useAppState();
+  const { completeActiveTask } = useExecutionActions();
+  const {
+    tasks,
+    currentEnergy,
+    timetableWithCalendar,
+    daySchedule,
+    weeklyPlan,
+    scheduleExplainability,
+    blockAwareness,
+    currentTask,
+    nextTask,
+    getTaskById,
+    projects,
+  } = useExecution();
 
   useEffect(() => onAuthStateChanged(auth, setCurrentUser), []);
 
@@ -39,11 +50,8 @@ export const useTodaysPlanController = () => {
       setLoading(false);
       return undefined;
     }
+
     const unsubscribers = [];
-    unsubscribers.push(onSnapshot(query(collection(db, 'energy_checkins'), where('userId', '==', currentUser.uid)), (snapshot) => {
-      setEnergyCheckIns(snapshot.docs.map((docRef) => ({ id: docRef.id, ...docRef.data() }))
-        .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)));
-    }));
     unsubscribers.push(onSnapshot(query(collection(db, 'google_calendar_events'), where('userId', '==', currentUser.uid)), (snapshot) => {
       setGoogleCalendarEvents(snapshot.docs.map((docRef) => ({ id: docRef.id, ...docRef.data() }))
         .filter((event) => event.sourceType === 'google_calendar'));
@@ -72,75 +80,28 @@ export const useTodaysPlanController = () => {
     googleCalendarEvents,
   }), [recurringAnchors, oneOffEvents, googleCalendarEvents]);
 
-  const planTargetDate = new Date();
-  const weekStartForPlan = startOfWeek(planTargetDate, { weekStartsOn: 1 });
-
-  const liveSchedule = useMemo(() => generateSchedule({
-    tasks,
-    projects,
-    targetDate: planTargetDate,
-    weekStart: weekStartForPlan,
-    recurringAnchors,
-    oneOffEvents,
-    googleCalendarEvents,
-    peakHours: currentEnergy === 'high' ? ['09:00-12:00'] : currentEnergy === 'low' ? ['14:00-17:00'] : ['10:00-12:00', '15:00-17:00'],
-    autoPlanTomorrow: false,
-  }), [tasks, projects, commitmentEvents, currentEnergy, recurringAnchors, oneOffEvents, googleCalendarEvents, planTargetDate, weekStartForPlan]);
-
-  const timetableWithCalendar = useMemo(() =>
-    liveSchedule.timetable.map((item) => normalizeTimetableBlock(item)),
-  [liveSchedule]);
-
-  const timetableSig = useMemo(
-    () =>
-      timetableWithCalendar
-        .map((item) => `${item.name}:${item.startMinutes}:${item.endMinutes}:${item.taskId || ''}`)
-        .join('|'),
-    [timetableWithCalendar]
-  );
-
-  const dispatchRef = useRef(dispatch);
-  dispatchRef.current = dispatch;
-  const lastTimetableSigRef = useRef('');
-
-  useEffect(() => {
-    if (lastTimetableSigRef.current === timetableSig) return;
-    lastTimetableSigRef.current = timetableSig;
-
-    dispatchRef.current({ type: 'SET_SCHEDULE', payload: timetableWithCalendar });
-
-    const baseState = {};
-    timetableWithCalendar
-      .filter((item) => item.type === 'scheduled' && item.taskId)
-      .forEach((item) => {
-        if (!baseState[item.taskId]) {
-          baseState[item.taskId] = {
-            id: item.taskId,
-            title: item.name,
-            status: 'pending',
-            startedAt: null,
-            completedAt: null,
-          };
-        }
-      });
-
-    getCurrentTask(timetableWithCalendar, { executionState: baseState });
-    getNextTask(timetableWithCalendar, { executionState: baseState });
-    const engineState = getExecutionState();
-    dispatchRef.current({
-      type: 'SET_EXECUTION_STATE',
-      payload: {
-        ...engineState,
-        executionState: { ...baseState, ...engineState.executionState },
-      },
-    });
-  }, [timetableSig, timetableWithCalendar]);
+  const scheduleDiagnostics = daySchedule?.diagnostics ?? {};
+  const scheduleWarnings = daySchedule?.warnings ?? [];
+  const blockedTasks = daySchedule?.blockedTasks ?? [];
+  const unscheduledTasks = daySchedule?.unscheduledTasks ?? weeklyPlan?.unscheduledTasks ?? [];
 
   const nextBestTask = useMemo(() => {
-    const nowMinutes = (new Date().getHours() * 60) + new Date().getMinutes();
-    return timetableWithCalendar.find((item) => item.type === 'scheduled' && item.endMinutes >= nowMinutes) ||
-      timetableWithCalendar.find((item) => item.type === 'scheduled') || null;
-  }, [timetableWithCalendar]);
+    if (blockAwareness.nextBlock?.taskId) {
+      const task = getTaskById(blockAwareness.nextBlock.taskId);
+      if (task) {
+        return {
+          ...blockAwareness.nextBlock,
+          taskId: task.id,
+          name: task.title,
+        };
+      }
+    }
+
+    const nowMinutes = blockAwareness.nowMinutes;
+    return timetableWithCalendar.find((item) => isExecutableTaskBlock(item) && item.endMinutes >= nowMinutes)
+      || timetableWithCalendar.find((item) => isExecutableTaskBlock(item))
+      || null;
+  }, [blockAwareness, getTaskById, timetableWithCalendar]);
 
   const forecast = useMemo(() => buildZenForecast({
     currentEnergy,
@@ -153,33 +114,24 @@ export const useTodaysPlanController = () => {
     if (!currentUser) return;
     setPlanning(true);
     setPlanMessage('');
-    const activeTasks = tasks.filter((task) => !task.completed && task.status !== 'completed');
-    if (activeTasks.length === 0) {
-      setPlanMessage('Add at least one task to plan your day.');
-      setPlanning(false);
-      return;
-    }
     try {
-      const response = generateSchedule({
+      const result = generateSchedule({
         tasks,
         projects,
         targetDate: new Date(),
-        weekStart: startOfWeek(new Date(), { weekStartsOn: 1 }),
-        recurringAnchors,
-        oneOffEvents,
-        googleCalendarEvents,
-        peakHours: currentEnergy === 'high' ? ['09:00-12:00'] : currentEnergy === 'low' ? ['14:00-17:00'] : ['10:00-12:00', '15:00-17:00'],
-        autoPlanTomorrow: false,
       });
-      const planDate = response.date || toLocalDateKey(new Date());
-      const payload = { userId: currentUser.uid, generatedAt: new Date().toISOString(), ...response };
-      await setDoc(doc(db, 'daily_plans', `${currentUser.uid}_${planDate}`), payload, { merge: true });
-      setPlan({ id: `${currentUser.uid}_${planDate}`, ...payload });
-      setPlanMessage(response.strategy?.recommendation || 'Plan ready. Start your first focus block.');
-      dispatch({ type: 'SET_ACTION_CUE', payload: { type: 'next', label: 'Review your first block' } });
+      const planDate = toLocalDateKey(new Date());
+      await setDoc(doc(db, 'daily_plans', `${currentUser.uid}_${planDate}`), {
+        userId: currentUser.uid,
+        date: planDate,
+        generatedAt: new Date().toISOString(),
+        timetable: result.timetable,
+        diagnostics: result.diagnostics,
+      }, { merge: true });
+      setPlanMessage('Day plan refreshed.');
     } catch (error) {
       console.error('Error planning day:', error);
-      setPlanMessage(error.message || 'Could not generate a plan. Your commitments are still visible.');
+      setPlanMessage('Could not refresh the plan.');
     } finally {
       setPlanning(false);
     }
@@ -188,17 +140,18 @@ export const useTodaysPlanController = () => {
   const syncCalendar = async () => {
     if (!currentUser) return;
     setCalendarActionLoading(true);
-    setCalendarMessage(calendarConnection?.status === 'connected' ? 'Syncing calendar...' : '');
+    setCalendarMessage('');
     try {
-      const result = calendarConnection?.status === 'connected'
-        ? await refreshGoogleCalendar(currentUser)
-        : await connectAndSyncGoogleCalendar(currentUser);
-      setCalendarMessage(calendarConnection?.status === 'connected'
-        ? `Calendar updated. ${result.importedCount} events synced.`
-        : `Calendar connected. ${result.importedCount} events imported.`);
+      if (calendarConnection?.status === 'connected') {
+        await refreshGoogleCalendar(currentUser.uid);
+        setCalendarMessage('Calendar synced.');
+      } else {
+        await connectAndSyncGoogleCalendar(currentUser.uid);
+        setCalendarMessage('Google Calendar connected.');
+      }
     } catch (error) {
-      console.error('Error syncing calendar:', error);
-      setCalendarMessage(error.message || 'Could not sync Google Calendar.');
+      console.error('Calendar sync failed:', error);
+      setCalendarMessage('Calendar sync failed.');
     } finally {
       setCalendarActionLoading(false);
     }
@@ -211,7 +164,7 @@ export const useTodaysPlanController = () => {
   };
 
   const startFromBlock = (block) => {
-    const task = tasks.map(normalizeTaskFromDb).find((item) => item.id === block.taskId || item.title === block.name);
+    const task = block?.taskId ? getTaskById(block.taskId) : null;
     if (!task) return null;
     startTaskExecution(task.id, task.title);
     return task;
@@ -219,18 +172,7 @@ export const useTodaysPlanController = () => {
 
   const resolveTaskExecution = async (task) => {
     if (!task) return;
-    const completed = task.sessionOutcome !== 'partial';
-    const engineState = completed ? completeTask(task.id) : skipTask(task.id);
-    dispatch({ type: 'SET_EXECUTION_STATE', payload: engineState });
-    dispatch({
-      type: 'SET_ACTION_CUE',
-      payload: engineState.nextTaskId ? { type: 'next', label: engineState.executionState?.[engineState.nextTaskId]?.title || 'Next task' } : null,
-    });
-    await updateDoc(doc(db, 'tasks', task.id), {
-      ...buildTaskBehaviorUpdate(task, completed ? 'complete' : 'delay', completed ? {} : { delayMinutes: 30 }),
-      completed,
-      completedAt: completed ? new Date().toISOString() : null,
-    });
+    await completeActiveTask(task, { completed: task.sessionOutcome !== 'partial' });
   };
 
   return {
@@ -241,18 +183,24 @@ export const useTodaysPlanController = () => {
     calendarMessage,
     planMessage,
     timetableWithCalendar,
-    scheduleDiagnostics: liveSchedule.diagnostics,
-    scheduleWarnings: liveSchedule.warnings,
-    blockedTasks: liveSchedule.blockedTasks,
-    unscheduledTasks: liveSchedule.unscheduledTasks || liveSchedule.weeklyPlan?.unscheduledTasks || [],
-    weeklyPlan: liveSchedule.weeklyPlan,
-    planDate: liveSchedule.date,
+    executionTimeline: null,
+    scheduleExplainability,
+    scheduleDiagnostics,
+    scheduleWarnings,
+    blockedTasks,
+    unscheduledTasks,
+    weeklyPlan,
+    planDate: toLocalDateKey(new Date()),
     forecast,
     nextBestTask,
+    currentTask,
+    nextTask,
+    blockAwareness,
     currentEnergy,
     planDay,
     syncCalendar,
     startFromBlock,
     resolveTaskExecution,
+    tasks,
   };
 };

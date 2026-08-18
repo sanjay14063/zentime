@@ -6,8 +6,8 @@ import { db, auth } from '../firebase/config';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { normalizeTaskFromDb } from '../services/normalization';
-import { getDayName, minutesToTimeString } from '../services/timetableModels';
-import { getPriorityLabel } from '../services/priorityEngine';
+import { getDayName, formatDisplayTimeRange } from '../services/timetableModels';
+import { getUserPriorityLabel } from '../services/priorityEngine';
 
 const SearchView = () => {
   const location = useLocation();
@@ -189,7 +189,7 @@ const SearchView = () => {
                       </div>
                       <div className="metadata" style={{ marginTop: 'var(--spacing-2)', display: 'flex', gap: 'var(--spacing-2)' }}>
                         <span>{projects.get(task.projectId)?.name || 'No project'}</span>
-                        <span>{getPriorityLabel(task.priorityScore || task.priority * 20)}</span>
+                        <span>{getUserPriorityLabel(task.priority)}</span>
                       </div>
                     </div>
                   ))}
@@ -229,8 +229,7 @@ const SearchView = () => {
                       <div className="metadata" style={{ marginTop: 'var(--spacing-2)', display: 'flex', gap: 'var(--spacing-2)' }}>
                         <span>{getDayName(block.day || 0)}</span>
                         <span>
-                          {minutesToTimeString(block.startMinutes || 0)} –{' '}
-                          {minutesToTimeString(block.endMinutes || 0)}
+                          {formatDisplayTimeRange(block.startMinutes || 0, block.endMinutes || 0)}
                         </span>
                       </div>
                     </div>

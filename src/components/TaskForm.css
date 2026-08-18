@@ -82,5 +82,18 @@
   .react-datepicker__navigation-icon--previous {
     left: 10px;
   }
-  
+
+.task-form__details-toggle {
+  align-self: flex-start;
+  margin-top: var(--spacing-2);
+}
+
+.task-form__details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  margin-top: var(--spacing-3);
+  padding-top: var(--spacing-3);
+  border-top: 1px solid var(--border-color);
+}
   

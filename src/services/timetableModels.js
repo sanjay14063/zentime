@@ -80,11 +80,12 @@ export const RecurrenceRuleSchema = {
 /**
  * Helper: Convert minutes to time string (HH:mm)
  */
-export const minutesToTimeString = (minutes) => {
-  const hours = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
-};
+export {
+  minutesToTimeString,
+  formatDisplayTime,
+  formatDisplayTimeRange,
+  roundMinutesForDisplay,
+} from './normalization.js';
 
 /**
  * Helper: Convert time string (HH:mm) to minutes

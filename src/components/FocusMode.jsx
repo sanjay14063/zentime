@@ -4,6 +4,8 @@ import { HiPause, HiPlay, HiX, HiCheckCircle } from 'react-icons/hi';
 import { db, auth } from '../firebase/config';
 import { collection, addDoc, doc, updateDoc } from 'firebase/firestore';
 import { formatTaskDuration, updateEstimatedDuration, saveActionCue } from '../services/taskBehaviorEngine';
+import { clampFocusTimerMinutes } from '../services/focusSessionMetrics';
+import './FocusMode.css';
 
 const DEFAULT_FOCUS_MINUTES = 25;
 
@@ -18,6 +20,8 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
   const timerRef = useRef(null);
   const startedAtRef = useRef(new Date());
   const pausedAtRef = useRef(null);
+  const loggedSessionRef = useRef(false);
+  const plannedMinutesRef = useRef(DEFAULT_FOCUS_MINUTES);
 
   const playTone = (frequency = 660, duration = 0.08, type = 'sine') => {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -51,7 +55,10 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
 
   useEffect(() => {
     const configuredDuration = Number(task?.estimatedDuration || task?.estimated_duration || DEFAULT_FOCUS_MINUTES);
-    const duration = Math.max(5, configuredDuration) * 60;
+    const durationMinutes = clampFocusTimerMinutes(configuredDuration);
+    const duration = durationMinutes * 60;
+    plannedMinutesRef.current = durationMinutes;
+    loggedSessionRef.current = false;
     setTotalDurationSeconds(duration);
     setSecondsLeft(duration);
     setIsRunning(true);
@@ -82,7 +89,7 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
       updateSecondsLeft();
       timerRef.current = setInterval(() => {
         updateSecondsLeft();
-      }, 100); // Update every 100ms for smooth countdown
+      }, 100);
     } else if (!isRunning && pausedAtRef.current) {
       setSecondsLeft(Math.max(0, Math.ceil((pausedAtRef.current - (endTimestamp - totalDurationSeconds * 1000)) / 1000)));
     }
@@ -91,51 +98,56 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
   }, [isRunning, endTimestamp, totalDurationSeconds]);
 
   useEffect(() => {
-    if (secondsLeft === 0 && !hasLoggedSession) {
-      const logSession = async () => {
-        if (!auth.currentUser) return;
+    if (secondsLeft !== 0 || hasLoggedSession || loggedSessionRef.current) return;
 
-        try {
-          const actualMinutes = Math.max(
-            1,
-            Math.round((new Date() - startedAtRef.current) / 1000 / 60)
-          );
+    loggedSessionRef.current = true;
 
-          await addDoc(collection(db, 'pomodoro_sessions'), {
-            userId: auth.currentUser.uid,
-            taskId: task.id,
-            duration: actualMinutes,
-            actualDurationMinutes: actualMinutes,
-            completed: true,
-            perceivedDifficulty: task.perceivedDifficulty || 'medium',
-            energyLevel: currentEnergy,
-            interrupted: false,
-            createdAt: new Date().toISOString(),
-          });
+    const logSession = async () => {
+      if (!auth.currentUser) return;
 
-          await updateDoc(doc(db, 'tasks', task.id), {
-            ...updateEstimatedDuration(task, actualMinutes),
-            lastCompletedAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          });
+      try {
+        const plannedMinutes = plannedMinutesRef.current;
+        const actualMinutes = Math.max(1, Math.min(
+          plannedMinutes,
+          Math.round((Date.now() - startedAtRef.current.getTime()) / 1000 / 60),
+        ));
 
-          saveActionCue({
-            type: 'next',
-            label: 'Choose your next action',
-          });
+        await addDoc(collection(db, 'pomodoro_sessions'), {
+          userId: auth.currentUser.uid,
+          taskId: task.id,
+          sessionType: 'focus',
+          duration: actualMinutes,
+          actualDurationMinutes: actualMinutes,
+          completed: true,
+          perceivedDifficulty: task.perceivedDifficulty || 'medium',
+          energyLevel: currentEnergy,
+          interrupted: false,
+          createdAt: new Date().toISOString(),
+        });
 
-          setHasLoggedSession(true);
-          setSessionEnded(true);
-          vibrate([50, 50, 100]); // Medium impact haptic
-          playTone(780, 0.18);
-          setTimeout(() => playTone(980, 0.2), 180);
-        } catch (error) {
-          console.error('Error saving focus session:', error);
-        }
-      };
+        await updateDoc(doc(db, 'tasks', task.id), {
+          ...updateEstimatedDuration(task, actualMinutes),
+          lastCompletedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
 
-      logSession();
-    }
+        saveActionCue({
+          type: 'next',
+          label: 'Choose your next action',
+        });
+
+        setHasLoggedSession(true);
+        setSessionEnded(true);
+        vibrate([50, 50, 100]);
+        playTone(780, 0.18);
+        setTimeout(() => playTone(980, 0.2), 180);
+      } catch (error) {
+        loggedSessionRef.current = false;
+        console.error('Error saving focus session:', error);
+      }
+    };
+
+    logSession();
   }, [secondsLeft, hasLoggedSession, currentEnergy, onComplete, task]);
 
   const toggleRunning = () => {
@@ -145,35 +157,12 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
       pausedAtRef.current = Date.now();
       setIsRunning(false);
     } else {
-      // Resume, adjust end timestamp by the time we were paused
       if (pausedAtRef.current) {
         const pauseDuration = Date.now() - pausedAtRef.current;
-        setEndTimestamp(prev => prev + pauseDuration);
+        setEndTimestamp((prev) => prev + pauseDuration);
         pausedAtRef.current = null;
       }
       setIsRunning(true);
-    }
-  };
-
-  const completeTask = async (continueNext = false) => {
-    vibrate([10]);
-    playTone(600, 0.05);
-    setCompletionSaving(true);
-    try {
-      await onComplete?.({ ...task, sessionOutcome: 'complete' }, { continueNext });
-    } finally {
-      setCompletionSaving(false);
-    }
-  };
-
-  const completePartially = async () => {
-    vibrate([10]);
-    playTone(500, 0.05);
-    setCompletionSaving(true);
-    try {
-      await onComplete?.({ ...task, sessionOutcome: 'partial' }, { continueNext: false });
-    } finally {
-      setCompletionSaving(false);
     }
   };
 
@@ -186,72 +175,22 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 3000,
-        background: 'radial-gradient(circle at top, rgba(34, 197, 94, 0.18), transparent 35%), linear-gradient(180deg, #020617, #0f172a 65%, #020617)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 'var(--spacing-4)',
-      }}
+      className="focus-mode-overlay"
     >
-      <div
-        style={{
-          width: 'min(680px, 100%)',
-          padding: 'var(--spacing-6)',
-          borderRadius: '28px',
-          border: '1px solid rgba(255, 255, 255, 0.1)',
-          background: 'rgba(15, 23, 42, 0.9)',
-          color: 'white',
-          boxShadow: '0 40px 120px rgba(0, 0, 0, 0.45)',
-        }}
-      >
-        <div style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'start',
-          gap: 'var(--spacing-4)',
-          marginBottom: 'var(--spacing-5)',
-        }}>
+      <div className="focus-mode-card">
+        <div className="focus-mode-card__header">
           <div>
-            <div style={{
-              fontSize: '12px',
-              textTransform: 'uppercase',
-              letterSpacing: '0.12em',
-              color: 'rgba(255, 255, 255, 0.55)',
-              marginBottom: 'var(--spacing-2)',
-            }}>
-              Focus Mode
-            </div>
-            <h2 style={{
-              fontSize: '30px',
-              margin: 0,
-              lineHeight: 1.1,
-            }}>
-              {task.title}
-            </h2>
-            <p style={{
-              margin: 'var(--spacing-2) 0 0',
-              color: 'rgba(255, 255, 255, 0.72)',
-              fontSize: '14px',
-            }}>
-              {formatTaskDuration(task)} planned • energy {currentEnergy}
+            <div className="focus-mode-card__eyebrow">Focus Mode</div>
+            <h2 className="focus-mode-card__title">{task.title}</h2>
+            <p className="focus-mode-card__meta">
+              {formatTaskDuration(task)} planned · energy {currentEnergy}
             </p>
           </div>
 
           <button
-          onClick={handleExit}
-          style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: '999px',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              background: 'rgba(255, 255, 255, 0.05)',
-              color: 'white',
-              cursor: 'pointer',
-            }}
+            type="button"
+            onClick={handleExit}
+            className="focus-mode-card__close"
             aria-label="Exit focus mode"
           >
             <HiX />
@@ -262,124 +201,45 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
           initial={{ scale: 0.95, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-          style={{
-            padding: 'var(--spacing-5)',
-            borderRadius: '22px',
-            background: 'rgba(255, 255, 255, 0.05)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            marginBottom: 'var(--spacing-5)',
-          }}>
-          <div style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'end',
-            gap: 'var(--spacing-4)',
-            marginBottom: 'var(--spacing-3)',
-          }}>
+          className="focus-mode-timer"
+        >
+          <div className="focus-mode-timer__row">
             <motion.div
               key={`${minutes}-${seconds}`}
               initial={{ y: 5, opacity: 0.8 }}
               animate={{ y: 0, opacity: 1 }}
               transition={{ duration: 0.15 }}
-              style={{
-                fontSize: '64px',
-                fontWeight: 800,
-                letterSpacing: '-0.06em',
-                lineHeight: 1,
-                fontVariantNumeric: 'tabular-nums',
-              }}>
+              className="focus-mode-timer__clock"
+            >
               {String(minutes).padStart(2, '0')}:{String(seconds).padStart(2, '0')}
             </motion.div>
-            <div style={{
-              minWidth: '120px',
-              textAlign: 'right',
-              color: 'rgba(255, 255, 255, 0.65)',
-              fontSize: '14px',
-            }}>
+            <div className="focus-mode-timer__status">
               {isRunning ? 'Running' : 'Paused'}
             </div>
           </div>
 
-          <div style={{
-            height: '12px',
-            borderRadius: '999px',
-            background: 'rgba(255, 255, 255, 0.08)',
-            overflow: 'hidden',
-          }}>
+          <div className="focus-mode-timer__bar">
             <motion.div
               initial={{ width: 0 }}
               animate={{ width: `${progress}%` }}
               transition={{ type: 'spring', stiffness: 100, damping: 20 }}
-              style={{
-                height: '100%',
-                borderRadius: '999px',
-                background: 'linear-gradient(90deg, #22c55e, #38bdf8)',
-              }} />
+              className="focus-mode-timer__fill"
+            />
           </div>
         </motion.div>
 
-        <div style={{
-          display: 'flex',
-          gap: 'var(--spacing-3)',
-          justifyContent: 'center',
-          flexWrap: 'wrap',
-        }}>
-          <motion.button
-            whileHover={{ scale: 1.02, backgroundColor: 'rgba(255, 255, 255, 0.08)' }}
-            whileTap={{ scale: 0.98 }}
-            onClick={toggleRunning}
-            style={{
-              padding: 'var(--spacing-3) var(--spacing-5)',
-              borderRadius: '16px',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              background: 'rgba(255, 255, 255, 0.05)',
-              color: 'white',
-              fontSize: '15px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--spacing-2)',
-            }}
-          >
+        <div className="focus-mode-controls">
+          <button type="button" className="btn btn-primary-gradient btn-lg" onClick={toggleRunning}>
             {isRunning ? <HiPause /> : <HiPlay />}
             {isRunning ? 'Pause' : 'Resume'}
-          </motion.button>
-
-          <motion.button
-            whileHover={{ scale: 1.02, backgroundColor: 'rgba(255, 255, 255, 0.08)' }}
-            whileTap={{ scale: 0.98 }}
-            onClick={handleExit}
-            style={{
-              padding: 'var(--spacing-3) var(--spacing-5)',
-              borderRadius: '16px',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              background: 'rgba(255, 255, 255, 0.05)',
-              color: 'white',
-              fontSize: '15px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--spacing-2)',
-            }}
-          >
+          </button>
+          <button type="button" className="btn btn-secondary btn-lg" onClick={handleExit}>
             <HiX />
             Exit
-          </motion.button>
+          </button>
 
           {hasLoggedSession && !sessionEnded && (
-            <div style={{
-              padding: 'var(--spacing-3) var(--spacing-5)',
-              borderRadius: '16px',
-              border: '1px solid rgba(34, 197, 94, 0.25)',
-              background: 'rgba(34, 197, 94, 0.12)',
-              color: '#bbf7d0',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--spacing-2)',
-              fontWeight: 600,
-            }}>
+            <div className="focus-mode-saved">
               <HiCheckCircle />
               Session saved
             </div>
@@ -391,58 +251,75 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
             initial={{ y: 20, opacity: 0, scale: 0.95 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
             transition={{ type: 'spring', stiffness: 250, damping: 25, delay: 0.2 }}
-            style={{
-              marginTop: 'var(--spacing-4)',
-              padding: 'var(--spacing-4)',
-              borderRadius: '16px',
-              border: '1px solid rgba(255, 255, 255, 0.16)',
-              background: 'rgba(255, 255, 255, 0.04)',
-            }}>
-            <div style={{ marginBottom: 'var(--spacing-1)', fontWeight: 600 }}>Nice. Keep the thread warm.</div>
-            <div style={{ marginBottom: 'var(--spacing-3)', color: 'rgba(255,255,255,0.68)', fontSize: 13 }}>
-              Mark the task, then continue while the start cost is low.
-            </div>
-            {nextTask && (
-              <motion.button
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
+            className="focus-mode-complete"
+          >
+            <div className="focus-mode-complete__title">Session complete</div>
+            <div className="focus-mode-complete__subtitle">What would you like to do next?</div>
+            <div className="focus-mode-complete__actions">
+              {nextTask && (
+                <button
+                  type="button"
+                  className="btn btn-primary-gradient btn-lg btn-block"
+                  disabled={completionSaving}
+                  onClick={async () => {
+                    setCompletionSaving(true);
+                    try {
+                      await onComplete?.({ ...task, sessionOutcome: 'continue' }, { outcome: 'continue' });
+                    } finally {
+                      setCompletionSaving(false);
+                    }
+                  }}
+                >
+                  Continue{nextTask.title ? `: ${nextTask.title}` : ''}
+                </button>
+              )}
+              <div className="focus-mode-complete__grid">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={completionSaving}
+                  onClick={async () => {
+                    setCompletionSaving(true);
+                    try {
+                      await onComplete?.({ ...task, sessionOutcome: 'break' }, { outcome: 'break' });
+                    } finally {
+                      setCompletionSaving(false);
+                    }
+                  }}
+                >
+                  Take Break
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={completionSaving}
+                  onClick={async () => {
+                    setCompletionSaving(true);
+                    try {
+                      await onComplete?.({ ...task, sessionOutcome: 'complete' }, { outcome: 'complete' });
+                    } finally {
+                      setCompletionSaving(false);
+                    }
+                  }}
+                >
+                  Complete Task
+                </button>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-block"
                 disabled={completionSaving}
-                onClick={() => completeTask(true)}
-                style={{
-                  width: '100%',
-                  padding: '12px',
-                  borderRadius: 12,
-                  border: 'none',
-                  background: 'linear-gradient(135deg, #22c55e, #0ea5e9)',
-                  color: 'white',
-                  cursor: completionSaving ? 'wait' : 'pointer',
-                  fontWeight: 700,
-                  marginBottom: 'var(--spacing-2)',
-                  textAlign: 'left',
+                onClick={async () => {
+                  setCompletionSaving(true);
+                  try {
+                    await onComplete?.({ ...task, sessionOutcome: 'later' }, { outcome: 'later' });
+                  } finally {
+                    setCompletionSaving(false);
+                  }
                 }}
               >
-                Continue with: {nextTask.title}
-              </motion.button>
-            )}
-            <div style={{ display: 'flex', gap: 'var(--spacing-2)' }}>
-              <motion.button
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
-                disabled={completionSaving}
-                onClick={() => completeTask(false)}
-                style={{ flex: 1, padding: '10px', borderRadius: 12, border: 'none', background: nextTask ? 'rgba(34,197,94,0.22)' : '#22c55e', color: 'white', cursor: completionSaving ? 'wait' : 'pointer' }}
-              >
-                Complete
-              </motion.button>
-              <motion.button
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
-                disabled={completionSaving}
-                onClick={completePartially}
-                style={{ flex: 1, padding: '10px', borderRadius: 12, border: '1px solid rgba(255,255,255,0.2)', background: 'transparent', color: 'white', cursor: completionSaving ? 'wait' : 'pointer' }}
-              >
-                Partially Complete
-              </motion.button>
+                Continue Later
+              </button>
             </div>
           </motion.div>
         )}

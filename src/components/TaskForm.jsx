@@ -5,6 +5,11 @@ import {
   parseNaturalLanguageTaskInput,
   mergeAutofillFields,
 } from '../services/taskBehaviorEngine';
+import { resolveDurationDisplay } from '../services/durationDisplay';
+import { captureEstimateMetadataForTask } from '../services/taskExecutionMetadata';
+import TaskRichTextEditor from './TaskRichTextEditor';
+import TaskSubtaskList from './TaskSubtaskList';
+import { normalizeDescription, serializeSubtasks } from '../services/subtasks';
 
 const TaskForm = ({
   task,
@@ -33,6 +38,9 @@ const TaskForm = ({
   );
   const [newProjectName, setNewProjectName] = useState('');
   const [creatingProject, setCreatingProject] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+  const [description, setDescription] = useState('');
+  const [subtasks, setSubtasks] = useState([]);
   const touchedRef = useRef({
     title: false,
     duration: false,
@@ -41,6 +49,17 @@ const TaskForm = ({
     deadline: false,
     tags: false,
   });
+
+  const durationPreview = useMemo(() => {
+    const previewTask = {
+      title: title.trim() || task?.title || '',
+      estimatedDuration: duration === '' ? null : Number(duration),
+      durationSource: duration !== '' ? 'USER' : task?.durationSource,
+      durationConfidence: duration !== '' ? 'HIGH' : task?.durationConfidence,
+      projectId: projectId || task?.projectId || null,
+    };
+    return resolveDurationDisplay(previewTask);
+  }, [title, duration, projectId, task]);
 
   const projectList = useMemo(() => {
     if (projects instanceof Map) {
@@ -79,6 +98,9 @@ const TaskForm = ({
       setDeadline(task.deadline ? task.deadline.split('T')[0] : '');
       setProjectId(task.projectId || '');
       setTagsInput(Array.isArray(task.tags) ? task.tags.join(', ') : '');
+      setDescription(task.description || '');
+      setSubtasks(task.subtasks || []);
+      setShowDetails(Boolean(task.description || task.subtasks?.length));
     } else {
       setTitle(initialTitle || '');
       setProjectId(defaultProjectId || '');
@@ -87,6 +109,9 @@ const TaskForm = ({
       setDeadline('');
       setDifficulty('medium');
       setPriority(3);
+      setDescription('');
+      setSubtasks([]);
+      setShowDetails(false);
     }
   }, [task, defaultProjectId, initialTitle]);
 
@@ -112,11 +137,27 @@ const TaskForm = ({
         ? Number(merged.estimatedDuration)
         : null;
 
+    const estimateMeta = Number.isFinite(durationValue)
+      ? {
+        estimateSource: 'USER',
+        estimateConfidence: 'HIGH',
+        durationSource: 'USER',
+        durationConfidence: 'HIGH',
+      }
+      : captureEstimateMetadataForTask({
+        title: finalTitle,
+        projectId: projectId || null,
+      });
+
     return {
       title: finalTitle,
       deadline: merged.deadline,
       priority: Number(merged.priority ?? priority),
-      estimatedDuration: Number.isFinite(durationValue) ? durationValue : null,
+      estimatedDuration: Number.isFinite(durationValue) ? durationValue : estimateMeta.estimatedDuration,
+      estimateSource: estimateMeta.estimateSource,
+      estimateConfidence: estimateMeta.estimateConfidence,
+      durationSource: estimateMeta.durationSource ?? null,
+      durationConfidence: estimateMeta.durationConfidence ?? null,
       difficulty: merged.difficulty || difficulty,
       quickInput: title.trim() || null,
       rawInput: title.trim() || null,
@@ -124,6 +165,8 @@ const TaskForm = ({
       tags: merged.tags?.length
         ? merged.tags
         : tagsInput.split(',').map((t) => t.trim()).filter(Boolean),
+      description: normalizeDescription(description) || null,
+      subtasks: serializeSubtasks(subtasks),
     };
   };
 
@@ -256,7 +299,7 @@ const TaskForm = ({
                     touchedRef.current.duration = true;
                     setDuration(e.target.value);
                   }}
-                  placeholder="Duration (optional)"
+                  placeholder="Leave blank to auto-estimate"
                   className="zen-input"
                 />
               </div>
@@ -275,6 +318,27 @@ const TaskForm = ({
                   <option value="medium">Medium</option>
                   <option value="high">High</option>
                 </select>
+              </div>
+            </div>
+
+            <div className="zen-duration-detail">
+              <div className="zen-duration-detail__label">Estimated Duration</div>
+              <div className="zen-duration-detail__value">
+                {duration !== ''
+                  ? `${durationPreview.minutes} min`
+                  : durationPreview.rangeLabel !== `${durationPreview.minutes} min`
+                    ? `≈${durationPreview.rangeLabel}`
+                    : `≈${durationPreview.minutes} min`}
+              </div>
+              <div className="zen-duration-detail__meta">
+                {duration !== '' ? (
+                  <>Source: User Provided</>
+                ) : (
+                  <>
+                    Chosen: ≈{durationPreview.minutes} min · {durationPreview.sourceLabel}
+                    {' · '}{durationPreview.durationConfidence} confidence
+                  </>
+                )}
               </div>
             </div>
 
@@ -351,6 +415,27 @@ const TaskForm = ({
               }}
               className="zen-input"
             />
+
+            {!showDetails ? (
+              <button
+                type="button"
+                className="zen-btn zen-btn--ghost zen-btn--sm task-form__details-toggle"
+                onClick={() => setShowDetails(true)}
+              >
+                Add notes & steps
+              </button>
+            ) : (
+              <div className="task-form__details">
+                <label className="zen-label">Description</label>
+                <TaskRichTextEditor
+                  value={description}
+                  onChange={setDescription}
+                  placeholder="Context needed to execute this task…"
+                />
+                <label className="zen-label">Subtasks</label>
+                <TaskSubtaskList subtasks={subtasks} onChange={setSubtasks} />
+              </div>
+            )}
 
             {error && <p className="zen-form__error">{error}</p>}
 
