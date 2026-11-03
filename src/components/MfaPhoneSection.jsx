@@ -6,6 +6,7 @@ import {
   RecaptchaVerifier,
 } from 'firebase/auth';
 import { auth } from '../firebase/config';
+import { useDialog } from '../contexts/DialogContext';
 
 function formatAuthError(err) {
   if (!err) return 'Something went wrong.';
@@ -20,6 +21,7 @@ function formatAuthError(err) {
  * Phone MFA enrollment / disable for email–password Firebase users.
  */
 export default function MfaPhoneSection({ user, isPasswordUser, showMessage }) {
+  const { confirm } = useDialog();
   const [phoneNumber, setPhoneNumber] = useState('');
   const [verificationId, setVerificationId] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
@@ -110,7 +112,12 @@ export default function MfaPhoneSection({ user, isPasswordUser, showMessage }) {
 
   const handleUnenroll = async (factor) => {
     if (!user || !factor?.uid) return;
-    if (!window.confirm('Remove this verification method from your account?')) return;
+    const confirmed = await confirm({
+      title: 'Remove verification method?',
+      message: 'Remove this verification method from your account?',
+      confirmLabel: 'Remove',
+    });
+    if (!confirmed) return;
     setBusy(true);
     try {
       await multiFactor(user).unenroll(factor);

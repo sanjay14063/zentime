@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   calculatePriority,
+  getPriorityBand,
   getPriorityLabel,
   getUserPriorityLabel,
   normalizeUserPriority,
@@ -37,6 +38,19 @@ describe('priorityEngine user priority', () => {
     expect(getPriorityLabel(50)).toBe('Medium');
     expect(getPriorityLabel(90)).toBe('Critical');
     expect(getUserPriorityLabel(5)).toBe('Critical');
+  });
+
+  it('collapses engine scores to Low, Medium, or High', () => {
+    expect(getPriorityBand(0)).toBe('Low');
+    expect(getPriorityBand(24)).toBe('Low');
+    expect(getPriorityBand(25)).toBe('Low');
+    expect(getPriorityBand(44)).toBe('Low');
+    expect(getPriorityBand(45)).toBe('Medium');
+    expect(getPriorityBand(67)).toBe('Medium');
+    expect(getPriorityBand(68)).toBe('High');
+    expect(getPriorityBand(84)).toBe('High');
+    expect(getPriorityBand(85)).toBe('High');
+    expect(getPriorityBand(100)).toBe('High');
   });
 
   it('includes user priority in calculatePriority importance factor', () => {

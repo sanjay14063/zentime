@@ -1,11 +1,11 @@
 .zen-forecast {
   position: relative;
   overflow: hidden;
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-overlay);
   padding: var(--spacing-6);
-  margin: 0 auto var(--spacing-6);
-  max-width: 1200px;
-  border: 1px solid var(--border-color);
+  margin: 0;
+  width: 100%;
+  border: 1px solid var(--border-color-strong);
   box-shadow: var(--shadow-md);
   color: var(--text-color-dark);
   isolation: isolate;
@@ -14,11 +14,7 @@
 .zen-forecast__backdrop {
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(circle at 18% 24%, rgba(255, 255, 255, 0.2), transparent 24%),
-    radial-gradient(circle at 85% 18%, rgba(255, 255, 255, 0.22), transparent 18%),
-    radial-gradient(circle at 72% 80%, rgba(255, 255, 255, 0.14), transparent 16%),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0));
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0));
   pointer-events: none;
 }
 
@@ -31,7 +27,7 @@
 
 .zen-forecast__hero,
 .zen-forecast__signal-card {
-  backdrop-filter: blur(14px);
+  backdrop-filter: none;
 }
 
 .zen-forecast__eyebrow {
@@ -47,13 +43,13 @@
   display: inline-flex;
   align-items: center;
   padding: var(--spacing-2) var(--spacing-3);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-control);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: 0.06em;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-wide);
   text-transform: uppercase;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
 .zen-forecast__headline-row {
@@ -74,10 +70,11 @@
 
 .zen-forecast__title {
   margin: 0;
+  font-family: var(--font-family-display);
   font-size: clamp(var(--font-size-3xl), 4vw, var(--font-size-4xl));
   line-height: var(--line-height-tight);
-  letter-spacing: var(--letter-spacing-tight);
-  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--letter-spacing-display);
+  font-weight: var(--font-weight-semibold);
 }
 
 .zen-forecast__score-ring {
@@ -87,9 +84,7 @@
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  background:
-    radial-gradient(circle, rgba(255, 255, 255, 0.22) 38%, rgba(255, 255, 255, 0.08) 39%, rgba(255, 255, 255, 0.1) 55%, transparent 56%),
-    rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.1);
   border: 1px solid rgba(255, 255, 255, 0.22);
 }
 
@@ -120,18 +115,44 @@
   gap: var(--spacing-2);
   padding: var(--spacing-3) var(--spacing-4);
   border: none;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-control);
   background: var(--button-primary-bg);
   color: var(--button-primary-text);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
-  transition: transform var(--transition-fast), background var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform var(--transition-instant);
+  box-shadow:
+    var(--shadow-xs),
+    0 0 16px color-mix(in srgb, var(--primary-color) 22%, transparent);
 }
 
 .zen-forecast__primary:hover {
-  transform: translateY(-1px);
   background: var(--button-primary-hover);
+  transform: translateY(-1px);
+  box-shadow:
+    var(--shadow-sm),
+    0 0 22px color-mix(in srgb, var(--primary-color) 30%, transparent);
+}
+
+.zen-forecast__primary:active {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.zen-forecast__primary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zen-forecast__primary:hover,
+  .zen-forecast__primary:active {
+    transform: none;
+  }
 }
 
 .zen-forecast__next-task {
@@ -157,24 +178,29 @@
 .zen-forecast__signal-card strong {
   font-size: var(--font-size-sm);
   line-height: var(--line-height-normal);
-  color: #fff;
+  color: var(--text-on-accent);
   font-weight: var(--font-weight-medium);
 }
 
 .zen-forecast__signals {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--spacing-3);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
 }
 
 .zen-forecast__signal-card {
   display: flex;
   gap: var(--spacing-3);
-  min-height: 128px;
-  padding: var(--spacing-4);
-  border-radius: var(--radius-xl);
-  background: rgba(255, 255, 255, 0.11);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  min-height: 0;
+  padding: var(--spacing-3) 0;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.zen-forecast__signal-card:last-child {
+  border-bottom: none;
 }
 
 .zen-forecast__signal-icon {
@@ -191,21 +217,25 @@
 .zen-forecast--electric {
   background:
     linear-gradient(135deg, #3f1d8a 0%, #4338ca 45%, #2563eb 100%);
+  color: #f8fbff;
 }
 
 .zen-forecast--clear {
   background:
     linear-gradient(135deg, #3b1a7a 0%, #4338ca 52%, #2563eb 100%);
+  color: #f8fbff;
 }
 
 .zen-forecast--storm {
   background:
     linear-gradient(135deg, #2e1065 0%, #5b21b6 40%, #1d4ed8 100%);
+  color: #f8fbff;
 }
 
 .zen-forecast--recovery {
   background:
     linear-gradient(135deg, #312e81 0%, #4338ca 44%, #2563eb 100%);
+  color: #f8fbff;
 }
 
 @media (max-width: 980px) {
@@ -216,20 +246,22 @@
 
 @media (max-width: 768px) {
   .zen-forecast {
-    padding: var(--spacing-5);
-    margin-bottom: var(--spacing-5);
+    padding: var(--spacing-4);
+    border-radius: var(--radius-pane);
   }
 
   .zen-forecast__headline-row {
     flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-3);
   }
 
   .zen-forecast__signals {
-    grid-template-columns: 1fr;
+    gap: 0;
   }
 
   .zen-forecast__score-ring {
-    width: 72px;
-    height: 72px;
+    width: 64px;
+    height: 64px;
   }
 }

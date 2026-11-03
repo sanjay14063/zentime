@@ -1,18 +1,38 @@
 /* App Layout - Full Screen */
 .app-layout {
+  position: relative;
   display: flex;
   min-height: 100vh;
   height: 100vh;
   overflow: hidden;
+  /* Opaque shell — prevents blank flashes behind lazy routes / ambient layers */
   background-color: var(--bg-color);
 }
 
+.timetable-shell {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-height: min-content;
+}
+
 .content-wrapper {
+  position: relative;
+  z-index: 1;
   flex: 1;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   min-width: 0;
+  background: transparent;
+}
+
+/* Keep chrome above ambient canvas */
+.app-layout > .sidebar,
+.app-layout > .sidebar--rail,
+.app-layout > .sidebar--mobile {
+  position: relative;
+  z-index: 2;
 }
 
 main {
@@ -21,12 +41,149 @@ main {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 0;
-  background-color: var(--bg-color);
+  background: transparent;
 }
 
 /* Route views grow naturally; main is the single scroll container */
 main > * {
   min-height: min-content;
+}
+
+.route-transition {
+  display: grid;
+  width: 100%;
+  min-height: min-content;
+}
+
+.route-transition > .route-frame {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: min-content;
+  width: 100%;
+  background: transparent;
+}
+
+.route-frame {
+  min-height: min-content;
+  width: 100%;
+  background: transparent;
+}
+
+main#app-main {
+  background: transparent;
+  /* Native smooth only for in-page anchors — never hijacks wheel scrolling */
+  scroll-behavior: auto;
+}
+
+/* Sticky page headers sit under the app chrome without fighting interactions */
+.page-header--sticky {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  padding-top: var(--spacing-3);
+  padding-bottom: var(--spacing-3);
+  margin-top: calc(-1 * var(--spacing-1));
+  background: color-mix(in srgb, var(--glass-bg-strong, var(--bg-color)) 92%, transparent);
+  backdrop-filter: blur(8px) saturate(1.08);
+  -webkit-backdrop-filter: blur(8px) saturate(1.08);
+  border-bottom: 1px solid transparent;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    background var(--transition-fast);
+}
+
+html.app-scrolled .page-header--sticky {
+  border-bottom-color: var(--glass-border, var(--border-color));
+  box-shadow: 0 8px 20px rgba(2, 8, 23, 0.12);
+}
+
+.route-loading {
+  width: 100%;
+  max-width: var(--container-xl);
+  margin: 0 auto;
+  padding: var(--spacing-5) var(--spacing-6);
+}
+
+.route-loading__shell {
+  display: grid;
+  gap: var(--spacing-3);
+  margin-top: var(--spacing-5);
+  max-width: 28rem;
+}
+
+.route-loading__line {
+  height: 12px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--tertiary-bg) 0%,
+    color-mix(in srgb, var(--primary-color) 10%, var(--tertiary-bg)) 50%,
+    var(--tertiary-bg) 100%
+  );
+  background-size: 200% 100%;
+  animation: route-loading-shimmer 1.1s ease-in-out infinite;
+}
+
+.route-loading__line--title {
+  height: 22px;
+  width: 55%;
+}
+
+.route-loading__line--short {
+  width: 70%;
+}
+
+@keyframes route-loading-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.route-pending {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  height: 2px;
+  width: 100%;
+  min-height: 2px;
+  pointer-events: none;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--primary-color) 25%, transparent);
+}
+
+.route-pending::after {
+  content: '';
+  display: block;
+  height: 100%;
+  width: 40%;
+  background: var(--primary-color);
+  animation: route-pending-slide 0.9s var(--ease-out, ease) infinite;
+}
+
+@keyframes route-pending-slide {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-pending::after,
+  .route-loading__line {
+    animation: none;
+  }
+
+  .route-pending::after {
+    width: 100%;
+    opacity: 0.7;
+  }
+
+  .route-loading__line {
+    background: var(--tertiary-bg);
+  }
+
+  .page-header--sticky {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 /* View Container - Full Height */
@@ -70,7 +227,32 @@ main > * {
 
 /* Responsive */
 @media (max-width: 768px) {
+  .app-layout {
+    height: 100dvh;
+    min-height: 100dvh;
+    overflow: hidden;
+  }
+
   main {
-    padding: var(--spacing-4);
+    padding: 0;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .content-wrapper {
+    min-width: 0;
+    overflow-x: hidden;
+  }
+
+  .route-frame {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  /* Soften expensive hover transforms when a mouse isn't present */
+  @media (hover: none) {
+    .app-layout * {
+      scroll-margin-bottom: calc(72px + env(safe-area-inset-bottom));
+    }
   }
 }

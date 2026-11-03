@@ -1,12 +1,19 @@
 /* Today's Plan — Notion-inspired calm timeline */
 
+.today-plan-layout {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+}
+
 .today-plan-shell {
-  animation: fadeInPlan 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  flex: 1;
+  min-width: 0;
 }
 
 /* ── Header ── */
 .today-plan-header {
-  margin-bottom: var(--spacing-8);
+  margin-bottom: var(--spacing-5);
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
@@ -28,6 +35,7 @@
 
 .today-plan-header__title {
   margin: 0;
+  font-family: var(--font-family-display);
   font-size: var(--font-size-2xl);
   font-weight: var(--font-weight-semibold);
   letter-spacing: var(--letter-spacing-tight);
@@ -49,7 +57,7 @@
 }
 
 .today-plan-actions .btn {
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 /* ── Section labels (Notion-style) ── */
@@ -65,11 +73,12 @@
 /* ── Weekly target ── */
 .today-plan-target {
   margin-bottom: var(--spacing-6);
-  padding: var(--spacing-5) var(--spacing-6);
-  border-radius: var(--radius-lg);
-  background: var(--surface-card, var(--secondary-bg));
-  border: 1px solid var(--border-color-strong, var(--border-color));
-  box-shadow: var(--shadow-sm);
+  padding: var(--spacing-4) 0;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: none;
 }
 
 .today-plan-target__label {
@@ -90,10 +99,13 @@
 }
 
 .today-plan-target__fill {
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-full);
-  background: var(--primary-gradient);
-  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  background: var(--primary-color);
+  transform-origin: left center;
+  transform: scaleX(var(--target-progress, 0));
+  transition: transform var(--transition-slow);
 }
 
 .today-plan-target__meta {
@@ -114,15 +126,12 @@
 /* ── Now / status hero ── */
 .today-plan-now {
   margin-bottom: var(--spacing-8);
-  padding: var(--spacing-5) var(--spacing-6);
-  border-radius: var(--radius-lg);
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--primary-color) 8%, var(--secondary-bg)) 0%,
-    var(--surface-card, var(--secondary-bg)) 100%
-  );
-  border: 1px solid var(--primary-tint-border);
-  box-shadow: var(--shadow-sm);
+  padding: var(--spacing-5) var(--spacing-4) var(--spacing-5) var(--spacing-5);
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-left: 3px solid var(--primary-color);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-3);
@@ -229,21 +238,23 @@
   display: none;
 }
 
-/* ── Session card ── */
+/* ── Session row — reserved chrome for active only ── */
 .timeline-session__card {
   flex: 1;
   min-width: 0;
-  margin: var(--spacing-3) 0;
-  padding: var(--spacing-5) var(--spacing-6);
-  border-radius: var(--radius-lg);
-  background: var(--surface-card, var(--secondary-bg));
-  border: 1px solid var(--border-color-strong, var(--border-color));
-  box-shadow: var(--shadow-sm);
+  margin: var(--spacing-2) 0;
+  padding: var(--spacing-4) var(--spacing-3);
+  margin-right: calc(-1 * var(--spacing-2));
+  border-radius: var(--radius-md);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: none;
   transition:
     border-color var(--transition-base),
     background-color var(--transition-base),
     box-shadow var(--transition-base),
-    transform var(--transition-base);
+    transform var(--transition-fast);
   cursor: default;
   position: relative;
   overflow: hidden;
@@ -254,9 +265,22 @@
 }
 
 .timeline-session__card[role='button']:hover {
-  border-color: var(--border-hover);
-  box-shadow: var(--shadow-md);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--primary-tint) 35%, transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--primary-color) 10%, transparent);
   transform: translateY(-1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timeline-session__card[role='button']:hover {
+    transform: none;
+  }
+}
+
+.timeline-session__card[role='button']:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-control);
 }
 
 .timeline-session__card-top {
@@ -311,33 +335,29 @@
   border-top: 1px solid var(--border-color);
 }
 
-/* Active session — left accent bar */
+.backlog-item__project {
+  margin-top: var(--spacing-1);
+  font-size: var(--font-size-xs);
+}
+
+/* Active session — left accent only */
 .timeline-session--active .timeline-session__card {
-  border-color: var(--primary-tint-border);
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--primary-color) 12%, var(--surface-card, var(--secondary-bg))) 0%,
-    var(--surface-card, var(--secondary-bg)) 24%
-  );
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 15%, transparent),
-    var(--shadow-md);
+  border-bottom-color: var(--primary-tint-border);
+  background: transparent;
+  box-shadow: inset 3px 0 0 var(--primary-color);
+  padding-left: var(--spacing-4);
 }
 
 .timeline-session--active .timeline-session__card::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--primary-gradient);
-  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+  display: none;
 }
 
 .timeline-session--active .timeline-session__dot {
   background: var(--primary-color);
-  box-shadow: 0 0 0 4px var(--primary-tint);
-  transform: scale(1.1);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--primary-color) 18%, transparent),
+    0 0 12px color-mix(in srgb, var(--primary-color) 35%, transparent);
+  transform: scale(1.08);
 }
 
 .timeline-session--active .timeline-session__time {
@@ -346,12 +366,12 @@
 
 .timeline-session--next .timeline-session__dot {
   background: var(--accent-color-blue);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-color-blue) 18%, transparent);
 }
 
 .timeline-session--completed .timeline-session__card {
   opacity: 0.55;
-  background: var(--surface-inset, var(--tertiary-bg));
+  background: transparent;
   box-shadow: none;
 }
 
@@ -384,7 +404,7 @@
 }
 
 .timeline-session--commitment .timeline-session__card:hover {
-  background: var(--surface-inset, rgba(255, 255, 255, 0.02));
+  background: var(--surface-inset);
   box-shadow: none;
 }
 
@@ -463,12 +483,26 @@
   border-radius: var(--radius-lg);
   background: var(--surface-card, var(--secondary-bg));
   border: 1px solid var(--border-color-strong, var(--border-color));
-  transition: border-color var(--transition-base), background-color var(--transition-base);
+  transition:
+    border-color var(--transition-base),
+    background-color var(--transition-base),
+    box-shadow var(--transition-base),
+    transform var(--transition-fast);
 }
 
 .backlog-item:hover {
-  border-color: var(--border-hover);
-  background: var(--hover-bg);
+  border-color: var(--primary-tint-border);
+  background: color-mix(in srgb, var(--hover-bg) 70%, var(--primary-tint));
+  box-shadow:
+    var(--shadow-sm),
+    0 0 16px color-mix(in srgb, var(--primary-color) 10%, transparent);
+  transform: translateY(-1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backlog-item:hover {
+    transform: none;
+  }
 }
 
 .backlog-item__title {
@@ -537,40 +571,40 @@
   width: 40%;
 }
 
-@keyframes fadeInPlan {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @media (max-width: 768px) {
   .today-plan-header {
     align-items: flex-start;
-  }
-
-  .timeline-session {
+    flex-direction: column;
     gap: var(--spacing-3);
   }
 
+  .timeline-session {
+    gap: var(--spacing-2);
+  }
+
   .timeline-session__rail {
-    width: 44px;
+    width: 36px;
   }
 
   .timeline-session__card {
-    padding: var(--spacing-4) var(--spacing-5);
+    padding: var(--spacing-3) 0;
+    min-height: 48px;
+  }
+
+  .timeline-session__card[role='button']:active {
+    opacity: 0.92;
   }
 
   .today-plan-actions {
     width: 100%;
+    flex-direction: column;
   }
 
   .today-plan-actions .btn {
     flex: 1;
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
   }
 }
 

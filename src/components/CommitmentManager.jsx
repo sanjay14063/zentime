@@ -13,6 +13,8 @@ import { collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, doc
 import { onAuthStateChanged } from 'firebase/auth';
 import RecurringAnchorForm from './RecurringAnchorForm';
 import OneOffEventForm from './OneOffEventForm';
+import { useDialog } from '../contexts/DialogContext';
+import './ZenDialog.css';
 
 const CommitmentManager = ({ onClose }) => {
   const [currentUser, setCurrentUser] = useState(null);
@@ -23,6 +25,7 @@ const CommitmentManager = ({ onClose }) => {
   const [editingAnchor, setEditingAnchor] = useState(null);
   const [editingEvent, setEditingEvent] = useState(null);
   const [activeTab, setActiveTab] = useState('recurring'); // 'recurring' or 'events'
+  const { confirm } = useDialog();
 
   useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
@@ -60,22 +63,32 @@ const CommitmentManager = ({ onClose }) => {
   }, [currentUser]);
 
   const handleDeleteAnchor = async (anchorId) => {
-    if (window.confirm('Are you sure you want to delete this recurring anchor?')) {
-      try {
-        await deleteDoc(doc(db, 'recurring_anchors', anchorId));
-      } catch (error) {
-        console.error('Error deleting anchor:', error);
-      }
+    const confirmed = await confirm({
+      title: 'Delete recurring anchor?',
+      message: 'Are you sure you want to delete this recurring anchor?',
+      confirmLabel: 'Delete anchor',
+    });
+    if (!confirmed) return;
+
+    try {
+      await deleteDoc(doc(db, 'recurring_anchors', anchorId));
+    } catch (error) {
+      console.error('Error deleting anchor:', error);
     }
   };
 
   const handleDeleteEvent = async (eventId) => {
-    if (window.confirm('Are you sure you want to delete this event?')) {
-      try {
-        await deleteDoc(doc(db, 'one_off_events', eventId));
-      } catch (error) {
-        console.error('Error deleting event:', error);
-      }
+    const confirmed = await confirm({
+      title: 'Delete event?',
+      message: 'Are you sure you want to delete this event?',
+      confirmLabel: 'Delete event',
+    });
+    if (!confirmed) return;
+
+    try {
+      await deleteDoc(doc(db, 'one_off_events', eventId));
+    } catch (error) {
+      console.error('Error deleting event:', error);
     }
   };
 
@@ -90,33 +103,16 @@ const CommitmentManager = ({ onClose }) => {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'rgba(0, 0, 0, 0.5)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1000,
-        padding: 'var(--spacing-4)',
-      }}
+      className="zen-overlay"
+      style={{ zIndex: 1000 }}
     >
       <motion.div
-        initial={{ scale: 0.95, y: 20 }}
-        animate={{ scale: 1, y: 0 }}
-        exit={{ scale: 0.95, y: 20 }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
         onClick={(e) => e.stopPropagation()}
-        style={{
-          backgroundColor: 'var(--secondary-bg)',
-          borderRadius: 'var(--radius-lg)',
-          padding: 'var(--spacing-6)',
-          maxWidth: '800px',
-          width: '100%',
-          maxHeight: '90vh',
-          overflowY: 'auto',
-          border: '1px solid var(--border-color)',
-          boxShadow: 'var(--shadow-lg)',
-        }}
+        className="zen-dialog"
+        style={{ width: 'min(100%, 800px)', maxWidth: '800px' }}
       >
         {/* Header */}
         <div style={{
@@ -286,13 +282,15 @@ const CommitmentManager = ({ onClose }) => {
                         <span>{getDayLabels(anchor.daysOfWeek || [])}</span>
                         <span style={{
                           padding: 'var(--spacing-1) var(--spacing-2)',
-                          backgroundColor: anchor.rigidityLevel === 'hard' 
-                            ? 'rgba(239, 68, 68, 0.1)' 
-                            : 'rgba(251, 191, 36, 0.1)',
+                          backgroundColor: anchor.rigidityLevel === 'hard'
+                            ? 'rgba(239, 68, 68, 0.1)'
+                            : anchor.rigidityLevel === 'preferred'
+                              ? 'rgba(59, 130, 246, 0.1)'
+                              : 'rgba(251, 191, 36, 0.1)',
                           borderRadius: 'var(--radius-sm)',
                           fontSize: '12px',
                         }}>
-                          {anchor.rigidityLevel === 'hard' ? 'Hard' : 'Soft'}
+                          {anchor.rigidityLevel === 'hard' ? 'Fixed' : anchor.rigidityLevel === 'preferred' ? 'Preferred' : 'Flexible'}
                         </span>
                       </div>
                     </div>
@@ -491,7 +489,6 @@ const CommitmentManager = ({ onClose }) => {
                 setShowRecurringForm(false);
                 setEditingAnchor(null);
               }}
-              userId={currentUser?.uid}
             />
           )}
           {showEventForm && (
@@ -505,7 +502,6 @@ const CommitmentManager = ({ onClose }) => {
                 setShowEventForm(false);
                 setEditingEvent(null);
               }}
-              userId={currentUser?.uid}
             />
           )}
         </AnimatePresence>

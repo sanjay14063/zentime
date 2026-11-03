@@ -6,13 +6,16 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { db } from '../firebase/config';
-import { addDoc, updateDoc, deleteDoc, doc, collection, onSnapshot } from 'firebase/firestore';
+import { addDoc, updateDoc, deleteDoc, doc, collection, onSnapshot, arrayUnion } from 'firebase/firestore';
 import { useExecution } from './ExecutionContext';
 import {
   loadSchedulingPreferences,
   saveSchedulingPreferences,
   SCHEDULING_PREFERENCES_CHANGED_EVENT,
 } from '../services/schedulingPreferences';
+import { AUTH_UID_CHANGED_EVENT } from '../services/authSession';
+import { defaultManualEventRigidity } from '../services/timetableConflicts';
+import { buildTimetableBlockUpdate } from '../services/timetableModels';
 
 const TimetableContext = createContext(null);
 
@@ -38,12 +41,14 @@ export const TimetableProvider = ({ children }) => {
     setWeekStart,
     userBlocks: blocks,
     executionSchedule,
+    recurringAnchors,
   } = execution;
 
   const [loading, setLoading] = useState(false);
   const [selectedBlock, setSelectedBlock] = useState(null);
   const [editingBlock, setEditingBlock] = useState(null);
   const [calendarConnection, setCalendarConnection] = useState(null);
+  const [microsoftCalendarConnection, setMicrosoftCalendarConnection] = useState(null);
   const [schedulingPreferences, setSchedulingPreferencesState] = useState(() => loadSchedulingPreferences());
 
   useEffect(() => {
@@ -52,23 +57,36 @@ export const TimetableProvider = ({ children }) => {
     };
 
     window.addEventListener(SCHEDULING_PREFERENCES_CHANGED_EVENT, syncSchedulingPreferences);
-    return () => window.removeEventListener(SCHEDULING_PREFERENCES_CHANGED_EVENT, syncSchedulingPreferences);
+    window.addEventListener(AUTH_UID_CHANGED_EVENT, syncSchedulingPreferences);
+    return () => {
+      window.removeEventListener(SCHEDULING_PREFERENCES_CHANGED_EVENT, syncSchedulingPreferences);
+      window.removeEventListener(AUTH_UID_CHANGED_EVENT, syncSchedulingPreferences);
+    };
   }, []);
 
   useEffect(() => {
     setLoading(!currentUser);
   }, [currentUser]);
 
+  const currentUid = currentUser?.uid;
+
   useEffect(() => {
-    if (!currentUser) {
-      setCalendarConnection(null);
+    setCalendarConnection(null);
+    setMicrosoftCalendarConnection(null);
+    if (!currentUid) {
       return undefined;
     }
 
-    return onSnapshot(doc(db, 'calendar_connections', currentUser.uid), (snapshot) => {
-      setCalendarConnection(snapshot.exists() ? snapshot.data() : null);
-    });
-  }, [currentUser]);
+    const unsubscribers = [
+      onSnapshot(doc(db, 'calendar_connections', currentUid), (snapshot) => {
+        setCalendarConnection(snapshot.exists() ? snapshot.data() : null);
+      }),
+      onSnapshot(doc(db, 'microsoft_calendar_connections', currentUid), (snapshot) => {
+        setMicrosoftCalendarConnection(snapshot.exists() ? snapshot.data() : null);
+      }),
+    ];
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  }, [currentUid]);
 
   const setSchedulingPreferences = (updates) => {
     setSchedulingPreferencesState((prev) => {
@@ -88,6 +106,7 @@ export const TimetableProvider = ({ children }) => {
         ...blockData,
         startMinutes: blockData.startMinutes ?? blockData.startTime,
         endMinutes: blockData.endMinutes ?? blockData.endTime,
+        rigidityLevel: blockData.rigidityLevel ?? defaultManualEventRigidity(),
         userId: currentUser.uid,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -106,11 +125,7 @@ export const TimetableProvider = ({ children }) => {
     if (!currentUser) return;
 
     try {
-      await updateDoc(doc(db, 'timetable_blocks', blockId), {
-        ...updates,
-        updatedAt: new Date().toISOString(),
-        isRecurring: !!updates.recurrenceRule,
-      });
+      await updateDoc(doc(db, 'timetable_blocks', blockId), buildTimetableBlockUpdate(updates));
     } catch (error) {
       console.error('Error updating block:', error);
       throw error;
@@ -151,8 +166,51 @@ export const TimetableProvider = ({ children }) => {
     });
   };
 
+  const skipAnchorOccurrence = async (anchorId, dateKey) => {
+    if (!currentUser || !anchorId || !dateKey) return;
+    await updateDoc(doc(db, 'recurring_anchors', anchorId), {
+      skippedDates: arrayUnion(dateKey),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const skipBlockOccurrence = async (blockId, dateKey) => {
+    if (!currentUser || !blockId || !dateKey) return;
+    await updateDoc(doc(db, 'timetable_blocks', blockId), {
+      skippedOccurrences: arrayUnion(dateKey),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const moveAnchorOccurrence = async (anchorId, dateKey, startMinutes, endMinutes) => {
+    if (!currentUser || !anchorId || !dateKey) return;
+    const anchor = recurringAnchors.find((item) => item.id === anchorId);
+    const existingOverrides = anchor?.occurrenceOverrides ?? {};
+    await updateDoc(doc(db, 'recurring_anchors', anchorId), {
+      occurrenceOverrides: {
+        ...existingOverrides,
+        [dateKey]: { startMinutes, endMinutes },
+      },
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const moveBlockOccurrence = async (blockId, dateKey, startMinutes, endMinutes) => {
+    if (!currentUser || !blockId || !dateKey) return;
+    const block = blocks.find((item) => item.id === blockId);
+    const existingOverrides = block?.occurrenceOverrides ?? {};
+    await updateDoc(doc(db, 'timetable_blocks', blockId), {
+      occurrenceOverrides: {
+        ...existingOverrides,
+        [dateKey]: { startMinutes, endMinutes },
+      },
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
   const value = {
     blocks,
+    recurringAnchors,
     tasks,
     projects,
     currentUser,
@@ -171,11 +229,16 @@ export const TimetableProvider = ({ children }) => {
     schedulingPreferences,
     setSchedulingPreferences,
     calendarConnection,
+    microsoftCalendarConnection,
     createBlock,
     updateBlock,
     deleteBlock,
     moveBlock,
     resizeBlock,
+    skipAnchorOccurrence,
+    skipBlockOccurrence,
+    moveAnchorOccurrence,
+    moveBlockOccurrence,
   };
 
   return (

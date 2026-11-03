@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useMemo, useReducer } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useReducer } from 'react';
+import { AUTH_UID_CHANGED_EVENT } from '../services/authSession';
 
 /** @typedef {'idle'|'working'|'paused'|'break'|'completed'} ExecutionPhase */
 
@@ -74,6 +75,12 @@ const reducer = (state, action) => {
         ...state,
         assistantAway: Boolean(action.payload),
       };
+    case 'RESET_AUTH_STATE':
+      return {
+        ...initialState,
+        session: { ...initialState.session },
+        blockAwareness: { ...initialState.blockAwareness },
+      };
     case 'UPDATE_TASK_STATUS': {
       const { id, status, startedAt = null, completedAt = null } = action.payload || {};
       if (!id) return state;
@@ -97,6 +104,15 @@ const reducer = (state, action) => {
 
 export const AppStateProvider = ({ children }) => {
   const [state, dispatch] = useReducer(reducer, initialState);
+
+  useEffect(() => {
+    const reset = () => {
+      dispatch({ type: 'RESET_AUTH_STATE' });
+    };
+    window.addEventListener(AUTH_UID_CHANGED_EVENT, reset);
+    return () => window.removeEventListener(AUTH_UID_CHANGED_EVENT, reset);
+  }, []);
+
   const value = useMemo(() => ({ state, dispatch }), [state]);
   return React.createElement(AppStateContext.Provider, { value }, children);
 };

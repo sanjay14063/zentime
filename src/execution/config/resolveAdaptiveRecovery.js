@@ -153,6 +153,49 @@ export function resolveAdaptiveRecovery(input) {
 }
 
 /**
+ * Has the work since the last break earned an explicit recovery block?
+ *
+ * - A session of at least `recovery.breakAfterSessionMinutes` always earns one.
+ * - Shorter sessions earn one once focus since the last break reaches
+ *   `recovery.breakAfterFocusMinutes`, so three 30-minute sessions in a row
+ *   still get a break, but a single 30-minute task does not.
+ * - Medium and long recovery (deep-session count, accumulated focus) always
+ *   earn one; those thresholds are about fatigue, not session length.
+ *
+ * The thresholds come from the resolved config, so execution intensity (LAX
+ * books breaks sooner, BEAST later) and user overrides apply.
+ *
+ * @param {Object} params
+ * @param {import('../models/SchedulingConfig.ts').SchedulingConfig} params.config
+ * @param {number} params.sessionMinutes
+ * @param {number} params.focusSinceBreakMinutes Focus since the last booked break, including this session
+ * @param {'micro'|'medium'|'long'} params.recoveryKind
+ * @returns {boolean}
+ */
+export function earnsRecoveryBreak({ config, sessionMinutes, focusSinceBreakMinutes, recoveryKind }) {
+  if (recoveryKind !== 'micro') return true;
+  const afterSession = config.recovery.breakAfterSessionMinutes ?? 0;
+  const afterFocus = config.recovery.breakAfterFocusMinutes ?? 0;
+  return sessionMinutes >= afterSession || focusSinceBreakMinutes >= afterFocus;
+}
+
+/**
+ * Separation after a session that has not earned a recovery block.
+ *
+ * Never longer than the ordinary transition, so lowering it can only tighten a
+ * day, and scaled by the profile's transition preference.
+ *
+ * @param {import('../models/SchedulingConfig.ts').SchedulingConfig} config
+ * @returns {number}
+ */
+export function resolveShortTransitionMinutes(config) {
+  const transition = resolveTransitionMinutes(config);
+  const configured = config.recovery.shortTransitionMinutes;
+  if (!Number.isFinite(configured)) return transition;
+  return clamp(Math.round(configured), 0, transition);
+}
+
+/**
  * Whether a recovery period should become an explicit timeline block.
  *
  * @param {Object} params
@@ -193,12 +236,13 @@ export function shouldEmitRecoveryBlock({
 /**
  * Classify an inter-task gap for explicit recovery labelling (optimizer sync).
  *
- * Gaps longer than the longest recovery band remain unused capacity.
+ * Gaps longer than the longest recovery band are labelled as intentional
+ * free time rather than left blank.
  *
  * @param {number} gap
  * @param {import('../models/SchedulingConfig.ts').SchedulingConfig} config
  * @param {{ hasFollowingWork?: boolean }} [options]
- * @returns {{ kind: 'micro'|'medium'|'long', minutes: number }|null}
+ * @returns {{ kind: 'micro'|'medium'|'long'|'free', minutes: number }|null}
  */
 export function classifyGapForRecovery(gap, config, { hasFollowingWork = true } = {}) {
   if (gap < config.recovery.minEmittedMinutes || !hasFollowingWork) return null;
@@ -211,15 +255,13 @@ export function classifyGapForRecovery(gap, config, { hasFollowingWork = true } 
   const mediumMax = Math.round(medium.maxMinutes * recoveryScale);
   const longMax = Math.round(long.maxMinutes * recoveryScale);
 
-  const minLabel = prefs.level === 'BEAST'
-    ? config.recovery.minEmittedMinutes
-    : config.recovery.minEmittedMinutes;
+  const minLabel = config.recovery.minEmittedMinutes;
 
   if (gap < minLabel) return null;
   if (gap <= microMax) return { kind: 'micro', minutes: gap };
   if (gap <= mediumMax) return { kind: 'medium', minutes: gap };
   if (gap <= longMax) return { kind: 'long', minutes: gap };
-  return null;
+  return { kind: 'free', minutes: gap };
 }
 
 /**

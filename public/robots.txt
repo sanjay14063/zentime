@@ -1,0 +1,9 @@
+# ZenTime web app. The product website is https://zentimeproductivity.vercel.app/
+#
+# App routes are kept out of search results with an `X-Robots-Tag: noindex` header
+# (see firebase.json). They are deliberately not disallowed here: crawlers must be able
+# to fetch a page to see its noindex. Access to user data is enforced by sign-in and
+# Firestore security rules, not by this file.
+
+User-agent: *
+Allow: /

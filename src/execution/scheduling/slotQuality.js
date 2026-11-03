@@ -9,6 +9,7 @@
  */
 
 import { getDayOfWeek } from './dailyCapacity.js';
+import { CLOCK_GRANULARITY_MINUTES, ceilToClockGrid, isClockAligned } from './utils.js';
 
 /** @typedef {{ dateKey?: string, startMinutes: number, endMinutes: number, qualityScore?: number }} ScoredWindow */
 
@@ -190,6 +191,13 @@ export function peakOverlapRatio(window, peaks) {
 /**
  * Base quality from clock time (independent of user prefs).
  *
+ * This is a weak prior used only when nothing better is known; peak hours and
+ * learned profiles carry the real signal. Late morning is the generic optimum,
+ * with an early-afternoon dip. Mid-afternoon used to outscore every morning
+ * band (84 vs 76/80), which on its own made 14:00–17:00 look "best" and pushed
+ * first sessions hours past the start of the day. It now sits just below early
+ * morning so the prior never outweighs the first-session delay penalty.
+ *
  * @param {number} startMinutes
  * @param {number} endMinutes
  * @returns {number} 0–100
@@ -198,11 +206,11 @@ export function baseTimeOfDayQuality(startMinutes, endMinutes) {
   const mid = (startMinutes + endMinutes) / 2;
 
   if (mid < 420) return 52;
-  if (mid < 600) return 76;
-  if (mid < 720) return 80;
+  if (mid < 600) return 78;
+  if (mid < 720) return 82;
   if (mid < 840) return 72;
-  if (mid < 1020) return 84;
-  if (mid < 1140) return 68;
+  if (mid < 1020) return 76;
+  if (mid < 1140) return 66;
   if (mid < 1260) return 48;
   return 32;
 }
@@ -331,7 +339,10 @@ export function computeEffectiveAvailableMinutes(windows, options = {}) {
  * How well a task's energy level matches a slot's quality (0–100).
  *
  * High-energy tasks → prefer high-quality slots.
- * Low-energy tasks → prefer lower-quality slots (preserve peak time).
+ * Low-energy tasks → indifferent below peak quality, mildly discouraged from
+ * peak slots (preserve peak time). The fit used to keep rising as quality fell,
+ * so the weakest slot of the day (late evening) was the "best" home for a
+ * low-energy task, pushing light work unnecessarily late.
  *
  * @param {'low'|'medium'|'high'} taskEnergy
  * @param {number} slotQuality 0–100
@@ -344,7 +355,7 @@ export function scoreTaskEnergyFit(taskEnergy, slotQuality) {
     return clamp(20 + slotNorm * 80, 0, 100);
   }
   if (taskEnergy === 'low') {
-    return clamp(85 - slotNorm * 55, 0, 100);
+    return clamp(slotQuality <= 70 ? 75 : 75 - (slotQuality - 70), 0, 100);
   }
   return clamp(45 + (slotNorm - 0.5) * 50, 0, 100);
 }
@@ -386,14 +397,14 @@ export function scoreEnergyAwareWindowPlacement(params) {
  * @param {number} [stepMinutes=15]
  * @returns {number[]}
  */
-export function candidateStartsInWindow(window, duration, peakHourRanges = [], stepMinutes = 15) {
-  const earliest = window.startMinutes;
+export function candidateStartsInWindow(window, duration, peakHourRanges = [], stepMinutes = CLOCK_GRANULARITY_MINUTES) {
+  const step = Math.max(CLOCK_GRANULARITY_MINUTES, stepMinutes);
+  const earliest = ceilToClockGrid(window.startMinutes, step);
   const latest = window.endMinutes - duration;
   if (latest < earliest) return [];
 
   /** @type {Set<number>} */
   const starts = new Set();
-  const step = Math.max(1, stepMinutes);
 
   for (let start = earliest; start <= latest; start += step) {
     starts.add(start);
@@ -401,12 +412,15 @@ export function candidateStartsInWindow(window, duration, peakHourRanges = [], s
 
   const peaks = parsePeakRanges(peakHourRanges);
   for (const peak of peaks) {
-    const aligned = Math.max(window.startMinutes, peak.startMinutes);
-    if (aligned + duration <= window.endMinutes) {
+    const aligned = ceilToClockGrid(Math.max(window.startMinutes, peak.startMinutes), step);
+    if (aligned + duration <= window.endMinutes && aligned >= earliest) {
       starts.add(aligned);
     }
-    if (peak.endMinutes + duration <= window.endMinutes && peak.endMinutes >= earliest) {
-      starts.add(peak.endMinutes);
+    const peakEnd = isClockAligned(peak.endMinutes, step)
+      ? peak.endMinutes
+      : ceilToClockGrid(peak.endMinutes, step);
+    if (peakEnd + duration <= window.endMinutes && peakEnd >= earliest) {
+      starts.add(peakEnd);
     }
   }
 

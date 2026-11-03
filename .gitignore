@@ -12,14 +12,10 @@ dist
 dist-ssr
 *.local
 
-# Environment variables
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-.env.production
-.env.development
+# Firebase / Google credentials (never commit)
+*-firebase-adminsdk-*.json
+serviceAccount*.json
+**/serviceAccount*.json
 
 # Editor directories and files
 .vscode/*

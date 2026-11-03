@@ -7,6 +7,8 @@ import {
   startOfWeek,
 } from 'date-fns';
 import { calculateMomentumScore } from './taskBehaviorEngine.js';
+import { weeklyReviewNoticeKey } from './authSession';
+import { entriesBetween, selectFocusSessions, sumFocusMinutes } from './focusSessionRecord.js';
 
 /** @typedef {'available' | 'no_planned_tasks'} CompletionRateStatus */
 
@@ -83,6 +85,21 @@ export function isDateKeyInReviewPeriod(dateKey, weekStart, weekEnd) {
   if (!dateKey) return false;
   const date = parseISO(`${dateKey}T12:00:00`);
   return isValid(date) && isWithinInterval(date, { start: weekStart, end: weekEnd });
+}
+
+/**
+ * Completed and interrupted focus sessions for a review week, using the canonical
+ * eligibility and dedupe rules. Breaks are never included.
+ *
+ * @param {Array<Record<string, unknown>>} sessions
+ * @param {{ weekStartKey: string, weekEndKey: string }} period
+ */
+export function weekFocusSessions(sessions, { weekStartKey, weekEndKey }) {
+  const selection = selectFocusSessions(sessions);
+  return {
+    completed: entriesBetween(selection.sessions, weekStartKey, weekEndKey),
+    interrupted: entriesBetween(selection.interrupted, weekStartKey, weekEndKey),
+  };
 }
 
 /**
@@ -254,25 +271,18 @@ export function computeWeeklyReviewMetrics({
     completionRateStatus = 'available';
   }
 
-  const weekSessions = sessions.filter((session) => {
-    const sessionDate = toReviewDate(session.createdAt ?? session.completedAt);
-    return sessionDate && isDateInReviewPeriod(sessionDate, weekStart, weekEnd);
-  });
-
-  const completedSessions = weekSessions.filter((session) => session.completed !== false && !session.skipped);
-  const sessionSuccessRate = weekSessions.length > 0
-    ? Math.round((completedSessions.length / weekSessions.length) * 100)
+  const { completed: completedSessions, interrupted: interruptedSessions } = weekFocusSessions(sessions, period);
+  const weekSessionCount = completedSessions.length + interruptedSessions.length;
+  const sessionSuccessRate = weekSessionCount > 0
+    ? Math.round((completedSessions.length / weekSessionCount) * 100)
     : null;
 
-  const deepWorkMinutes = weekSessions.reduce(
-    (sum, session) => sum + Number(session.duration || 0),
-    0,
-  );
+  const deepWorkMinutes = sumFocusMinutes(completedSessions);
 
   const weekTasks = tasks.filter((task) => plannedTaskIds.has(String(task.id)));
   const momentum = calculateMomentumScore({
     tasks: weekTasks,
-    sessions: weekSessions,
+    sessions: completedSessions.map((entry) => entry.record),
     deepWorkMinutes,
     previousScore: previousMomentumScore,
   });
@@ -318,7 +328,7 @@ export function computeWeeklyReviewMetrics({
     difficultyBias,
     recommendedDailyFocusBlocks,
     deepWorkMinutes: momentum.deep_work_minutes,
-    weekSessionCount: weekSessions.length,
+    weekSessionCount,
     sessionSuccessRate,
     weekEnded,
     reviewWeekComplete: weekEnded,
@@ -518,12 +528,10 @@ export function buildWeeklyReviewInsightList({
     lightbulb: lightbulbIcon,
   } = icons;
 
-  const weekSessions = sessions.filter((session) => {
-    const sessionDate = toReviewDate(session.createdAt ?? session.completedAt);
-    return sessionDate && isDateInReviewPeriod(sessionDate, weekStart, weekEnd);
+  const { interrupted: interruptedSessions } = weekFocusSessions(sessions, {
+    weekStartKey: format(weekStart, 'yyyy-MM-dd'),
+    weekEndKey: format(weekEnd, 'yyyy-MM-dd'),
   });
-
-  const interruptedSessions = weekSessions.filter((s) => s.interrupted || s.completed === false);
   if (interruptedSessions.length > 0) {
     base.push({
       type: 'info',
@@ -606,8 +614,10 @@ export function resolveWeeklyReviewNotification({ metrics, reviewSaved, now = ne
  */
 export function isWeeklyReviewNoticeDismissed(weekStartKey) {
   if (typeof window === 'undefined') return false;
+  const key = weeklyReviewNoticeKey(weekStartKey);
+  if (!key) return false;
   try {
-    return window.localStorage.getItem(`zen_weekly_review_notice_dismissed_${weekStartKey}`) === '1';
+    return window.localStorage.getItem(key) === '1';
   } catch {
     return false;
   }
@@ -618,8 +628,10 @@ export function isWeeklyReviewNoticeDismissed(weekStartKey) {
  */
 export function dismissWeeklyReviewNotice(weekStartKey) {
   if (typeof window === 'undefined') return;
+  const key = weeklyReviewNoticeKey(weekStartKey);
+  if (!key) return;
   try {
-    window.localStorage.setItem(`zen_weekly_review_notice_dismissed_${weekStartKey}`, '1');
+    window.localStorage.setItem(key, '1');
   } catch {
     // ignore
   }

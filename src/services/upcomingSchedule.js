@@ -15,6 +15,7 @@ function upcomingKindLabel(item) {
   if (item.taskId) return 'Focus';
   if (item.type === 'recovery' || item.sourceType === 'recovery') return 'Break';
   if (item.sourceType === 'lunch') return 'Lunch';
+  if (item.sourceType === 'free') return 'Free time';
   if (item.sourceType === 'calendar' || item.commitmentId) return 'Commitment';
   return 'Scheduled';
 }

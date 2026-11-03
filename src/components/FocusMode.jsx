@@ -2,48 +2,84 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { HiPause, HiPlay, HiX, HiCheckCircle } from 'react-icons/hi';
 import { db, auth } from '../firebase/config';
-import { collection, addDoc, doc, updateDoc } from 'firebase/firestore';
+import { doc, updateDoc } from 'firebase/firestore';
 import { formatTaskDuration, updateEstimatedDuration, saveActionCue } from '../services/taskBehaviorEngine';
 import { clampFocusTimerMinutes } from '../services/focusSessionMetrics';
+import { usePomodoro } from '../contexts/PomodoroContext';
+import { FOCUS_SESSION_STATUS } from '../services/focusSessionRecord';
+import { POMODORO_PHASE, POMODORO_STATUS } from '../services/pomodoroTimer';
+import { unlockAudio } from '../services/soundEngine';
 import './FocusMode.css';
 
 const DEFAULT_FOCUS_MINUTES = 25;
 
 const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTask = null }) => {
-  const [totalDurationSeconds, setTotalDurationSeconds] = useState(DEFAULT_FOCUS_MINUTES * 60);
-  const [endTimestamp, setEndTimestamp] = useState(null);
-  const [isRunning, setIsRunning] = useState(true);
-  const [secondsLeft, setSecondsLeft] = useState(DEFAULT_FOCUS_MINUTES * 60);
-  const [hasLoggedSession, setHasLoggedSession] = useState(false);
+  const {
+    startTimer,
+    pauseTimer,
+    resumeTimer,
+    timeRemaining,
+    progressPercent,
+    status,
+    isRunning,
+    associatedTaskId,
+    lastCompletedSession,
+    elapsedMs,
+    sessionId,
+  } = usePomodoro();
+
   const [sessionEnded, setSessionEnded] = useState(false);
   const [completionSaving, setCompletionSaving] = useState(false);
-  const timerRef = useRef(null);
-  const startedAtRef = useRef(new Date());
-  const pausedAtRef = useRef(null);
-  const loggedSessionRef = useRef(false);
-  const plannedMinutesRef = useRef(DEFAULT_FOCUS_MINUTES);
+  const overlaySessionIdRef = useRef(null);
+  const startedRef = useRef(false);
+  const estimateUpdatedRef = useRef(false);
 
-  const playTone = (frequency = 660, duration = 0.08, type = 'sine') => {
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext) return;
-    const context = new AudioContext();
-    const oscillator = context.createOscillator();
-    const gainNode = context.createGain();
-    oscillator.type = type;
-    oscillator.frequency.value = frequency;
-    oscillator.connect(gainNode);
-    gainNode.connect(context.destination);
-    gainNode.gain.setValueAtTime(0.08, context.currentTime);
-    gainNode.gain.exponentialRampToValueAtTime(0.001, context.currentTime + duration);
-    oscillator.start();
-    oscillator.stop(context.currentTime + duration);
-  };
+  useEffect(() => {
+    startedRef.current = false;
+    overlaySessionIdRef.current = null;
+    estimateUpdatedRef.current = false;
+    setSessionEnded(false);
 
-  const vibrate = (pattern = [10]) => {
-    if (navigator.vibrate) {
-      navigator.vibrate(pattern);
+    const durationMinutes = clampFocusTimerMinutes(
+      Number(task?.estimatedDuration || task?.estimated_duration || DEFAULT_FOCUS_MINUTES),
+    );
+    unlockAudio();
+    startTimer({
+      associatedTaskId: task.id,
+      associatedProjectId: task.projectId || null,
+      durationMs: durationMinutes * 60 * 1000,
+      phase: POMODORO_PHASE.FOCUS,
+    });
+    startedRef.current = true;
+  }, [task?.id]);
+
+  useEffect(() => {
+    if (sessionId && associatedTaskId === task.id && isRunning) {
+      overlaySessionIdRef.current = sessionId;
     }
-  };
+  }, [sessionId, associatedTaskId, task.id, isRunning]);
+
+  useEffect(() => {
+    const outcome = lastCompletedSession;
+    if (!outcome?.sessionId) return;
+    if (overlaySessionIdRef.current && outcome.sessionId !== overlaySessionIdRef.current) return;
+    if (outcome.associatedTaskId && outcome.associatedTaskId !== task.id) return;
+    if (outcome.outcome !== FOCUS_SESSION_STATUS.COMPLETED) return;
+    if ((outcome.phase || outcome.sessionType) !== POMODORO_PHASE.FOCUS) return;
+    setSessionEnded(true);
+
+    if (estimateUpdatedRef.current || !auth.currentUser) return;
+    estimateUpdatedRef.current = true;
+    const actualMinutes = Math.max(1, Math.round((outcome.elapsedMs || elapsedMs || 0) / 60000));
+    updateDoc(doc(db, 'tasks', task.id), {
+      ...updateEstimatedDuration(task, actualMinutes),
+      updatedAt: new Date().toISOString(),
+    }).catch((error) => console.error('Error updating task estimate:', error));
+    saveActionCue({
+      type: 'next',
+      label: 'Choose your next action',
+    });
+  }, [lastCompletedSession, task, elapsedMs]);
 
   const handleExit = () => {
     saveActionCue({
@@ -53,122 +89,16 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
     onExit?.();
   };
 
-  useEffect(() => {
-    const configuredDuration = Number(task?.estimatedDuration || task?.estimated_duration || DEFAULT_FOCUS_MINUTES);
-    const durationMinutes = clampFocusTimerMinutes(configuredDuration);
-    const duration = durationMinutes * 60;
-    plannedMinutesRef.current = durationMinutes;
-    loggedSessionRef.current = false;
-    setTotalDurationSeconds(duration);
-    setSecondsLeft(duration);
-    setIsRunning(true);
-    setHasLoggedSession(false);
-    setSessionEnded(false);
-    startedAtRef.current = new Date();
-    setEndTimestamp(Date.now() + duration * 1000);
-    pausedAtRef.current = null;
-    return () => {
-      clearInterval(timerRef.current);
-    };
-  }, [task?.id]);
-
-  const updateSecondsLeft = () => {
-    if (!endTimestamp) return;
-    const now = Date.now();
-    const remaining = Math.max(0, Math.ceil((endTimestamp - now) / 1000));
-    setSecondsLeft(remaining);
-    if (remaining === 0 && !hasLoggedSession) {
-      setIsRunning(false);
-    }
-  };
-
-  useEffect(() => {
-    clearInterval(timerRef.current);
-
-    if (isRunning && endTimestamp) {
-      updateSecondsLeft();
-      timerRef.current = setInterval(() => {
-        updateSecondsLeft();
-      }, 100);
-    } else if (!isRunning && pausedAtRef.current) {
-      setSecondsLeft(Math.max(0, Math.ceil((pausedAtRef.current - (endTimestamp - totalDurationSeconds * 1000)) / 1000)));
-    }
-
-    return () => clearInterval(timerRef.current);
-  }, [isRunning, endTimestamp, totalDurationSeconds]);
-
-  useEffect(() => {
-    if (secondsLeft !== 0 || hasLoggedSession || loggedSessionRef.current) return;
-
-    loggedSessionRef.current = true;
-
-    const logSession = async () => {
-      if (!auth.currentUser) return;
-
-      try {
-        const plannedMinutes = plannedMinutesRef.current;
-        const actualMinutes = Math.max(1, Math.min(
-          plannedMinutes,
-          Math.round((Date.now() - startedAtRef.current.getTime()) / 1000 / 60),
-        ));
-
-        await addDoc(collection(db, 'pomodoro_sessions'), {
-          userId: auth.currentUser.uid,
-          taskId: task.id,
-          sessionType: 'focus',
-          duration: actualMinutes,
-          actualDurationMinutes: actualMinutes,
-          completed: true,
-          perceivedDifficulty: task.perceivedDifficulty || 'medium',
-          energyLevel: currentEnergy,
-          interrupted: false,
-          createdAt: new Date().toISOString(),
-        });
-
-        await updateDoc(doc(db, 'tasks', task.id), {
-          ...updateEstimatedDuration(task, actualMinutes),
-          lastCompletedAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-
-        saveActionCue({
-          type: 'next',
-          label: 'Choose your next action',
-        });
-
-        setHasLoggedSession(true);
-        setSessionEnded(true);
-        vibrate([50, 50, 100]);
-        playTone(780, 0.18);
-        setTimeout(() => playTone(980, 0.2), 180);
-      } catch (error) {
-        loggedSessionRef.current = false;
-        console.error('Error saving focus session:', error);
-      }
-    };
-
-    logSession();
-  }, [secondsLeft, hasLoggedSession, currentEnergy, onComplete, task]);
-
   const toggleRunning = () => {
-    playTone(540, 0.05);
-    vibrate([10]);
-    if (isRunning) {
-      pausedAtRef.current = Date.now();
-      setIsRunning(false);
-    } else {
-      if (pausedAtRef.current) {
-        const pauseDuration = Date.now() - pausedAtRef.current;
-        setEndTimestamp((prev) => prev + pauseDuration);
-        pausedAtRef.current = null;
-      }
-      setIsRunning(true);
+    if (status === POMODORO_STATUS.RUNNING) {
+      pauseTimer();
+      return;
     }
+    resumeTimer();
   };
 
-  const minutes = Math.floor(secondsLeft / 60);
-  const seconds = secondsLeft % 60;
-  const progress = Math.min(100, Math.max(0, ((totalDurationSeconds - secondsLeft) / totalDurationSeconds) * 100));
+  const minutes = Math.floor(timeRemaining / 60);
+  const seconds = timeRemaining % 60;
 
   return (
     <motion.div
@@ -221,7 +151,7 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
           <div className="focus-mode-timer__bar">
             <motion.div
               initial={{ width: 0 }}
-              animate={{ width: `${progress}%` }}
+              animate={{ width: `${progressPercent}%` }}
               transition={{ type: 'spring', stiffness: 100, damping: 20 }}
               className="focus-mode-timer__fill"
             />
@@ -238,10 +168,10 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
             Exit
           </button>
 
-          {hasLoggedSession && !sessionEnded && (
+          {sessionEnded && (
             <div className="focus-mode-saved">
               <HiCheckCircle />
-              Session saved
+              Focus session complete
             </div>
           )}
         </div>
@@ -253,7 +183,7 @@ const FocusMode = ({ task, onExit, currentEnergy = 'medium', onComplete, nextTas
             transition={{ type: 'spring', stiffness: 250, damping: 25, delay: 0.2 }}
             className="focus-mode-complete"
           >
-            <div className="focus-mode-complete__title">Session complete</div>
+            <div className="focus-mode-complete__title">Focus session complete</div>
             <div className="focus-mode-complete__subtitle">What would you like to do next?</div>
             <div className="focus-mode-complete__actions">
               {nextTask && (

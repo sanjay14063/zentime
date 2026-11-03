@@ -9,6 +9,8 @@
  * Deterministic, explainable, no ML.
  */
 
+import { selectFocusSessions } from './focusSessionRecord.js';
+
 /** @typedef {import('../execution/scheduling/slotQuality.js').ExecutionWindowProfile} ExecutionWindowProfile */
 
 export const EXECUTION_TIME_WINDOWS = [
@@ -143,12 +145,8 @@ export function calculateExecutionWindowProfiles({
       ])
   );
 
-  for (const session of pomodoroSessions) {
-    if (session.sessionType && session.sessionType !== 'focus') continue;
-    if (session.completed === false || session.skipped) continue;
-
-    const sessionDate = parseDate(session.createdAt ?? session.completedAt);
-    if (!sessionDate) continue;
+  for (const session of selectFocusSessions(pomodoroSessions).sessions) {
+    const sessionDate = session.completedAt;
 
     const window = findWindowForDate(sessionDate);
     if (!window) continue;
@@ -160,7 +158,7 @@ export function calculateExecutionWindowProfiles({
 
     const taskId = session.taskId ? String(session.taskId) : null;
     const estimate = taskId ? taskEstimates.get(taskId) ?? 0 : 0;
-    const actual = Number(session.actualDurationMinutes ?? session.duration ?? 0);
+    const actual = session.minutes;
 
     if (estimate > 0 && actual > 0) {
       bucket.durationErrors.push(Math.abs(actual - estimate) / estimate);

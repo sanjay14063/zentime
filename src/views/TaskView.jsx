@@ -1,6 +1,12 @@
-import { motion } from 'framer-motion';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
 import { db, auth } from '../firebase/config';
 import {
   collection,
@@ -19,7 +25,7 @@ import TaskManager from '../components/TaskManager';
 import FocusMode from '../components/FocusMode';
 import TaskStartModal from '../components/TaskStartModal';
 import { usePriorityEngine } from '../hooks/usePriorityEngine';
-import { getPriorityLabel, getUserPriorityLabel, updateTaskInferences } from '../services/priorityEngine';
+import { getUserPriorityLabel, getPriorityBand, updateTaskInferences } from '../services/priorityEngine';
 import { getCurrentEnergy } from '../services/energyAwareness';
 import { normalizeTaskFromDb, serializeTaskForDb, TASK_STATUS } from '../services/normalization';
 import {
@@ -29,12 +35,48 @@ import {
 import { completeAllSubtasks, serializeSubtasks } from '../services/subtasks';
 import { useAppState } from '../state/appState';
 import { useToast } from '../contexts/ToastContext';
+import { useDialog } from '../contexts/DialogContext';
+import ProjectSettingsModal from '../components/ProjectSettingsModal';
+import {
+  buildProjectSummaryParts,
+  serializeProjectForDb,
+} from '../services/projectModel';
+import {
+  ProjectHeaderAccent,
+  ProjectIconBadge,
+  ProjectNavIndicator,
+} from '../components/ProjectColorIndicator';
+import { getProjectAccentStyle, resolveProjectColor } from '../services/projectColor';
+import {
+  UNASSIGNED_PROJECT_DROP_ID,
+  getProjectDropId,
+  parseProjectDropId,
+  projectDropCollisionDetection,
+} from '../services/taskProjectDrag';
 import { completeTask, restoreTask, skipTask, startTask } from '../services/executionEngine';
+import { filterTasksForScope, isTaskCompleted, localDateKey } from '../services/taskScope';
+import {
+  TASK_SORT_MODES,
+  TASK_SORT_OPTIONS,
+  loadTaskSortMode,
+  normalizeTaskSortMode,
+  saveTaskSortMode,
+  sortTasksForList,
+} from '../services/taskListOrdering';
+import { usePersistedSplitWidth } from '../hooks/usePersistedSplitWidth';
 import {
   buildTaskBehaviorUpdate,
   saveActionCue,
 } from '../services/taskBehaviorEngine';
-import { HiLightningBolt } from 'react-icons/hi';
+import { HiLightningBolt, HiPlus } from 'react-icons/hi';
+import TaskItem from '../components/TaskItem';
+import GlideSelect from '../components/GlideSelect';
+import ProjectNavDropTarget from '../components/ProjectNavDropTarget';
+import {
+  trackProjectCreated,
+  trackTaskCompleted,
+  trackTaskCreated,
+} from '../services/analytics';
 import './TaskView.css';
 
 const TaskView = () => {
@@ -44,48 +86,79 @@ const TaskView = () => {
   const [focusedTask, setFocusedTask] = useState(null);
   const [pendingTask, setPendingTask] = useState(null);
   const [showPriorityExplanations, setShowPriorityExplanations] = useState(false);
+  const [sortMode, setSortMode] = useState(() => loadTaskSortMode());
 
   const currentEnergy = useMemo(() => getCurrentEnergy(energyCheckIns), [energyCheckIns]);
   const { dispatch } = useAppState();
   const { show: showToast } = useToast();
+  const { confirm } = useDialog();
+  const [showArchivedProjects, setShowArchivedProjects] = useState(false);
+  const [editingProjectId, setEditingProjectId] = useState(null);
   const location = useLocation();
   const navigate = useNavigate();
   const [tagFilter, setTagFilter] = useState('');
   const [projectFilter, setProjectFilter] = useState('');
+  const [listScope, setListScope] = useState('inbox');
+  const [todayKey, setTodayKey] = useState(() => localDateKey());
   const [taskFormSignal, setTaskFormSignal] = useState(0);
+  const [addingProject, setAddingProject] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [activeDragTaskId, setActiveDragTaskId] = useState(null);
+  /** Locked overlay box from the source rect — prevents title/meta reflow while dragging. */
+  const [activeDragRect, setActiveDragRect] = useState(null);
+  const newProjectInputRef = useRef(null);
   const defaultsSeededRef = useRef(false);
   const updatingTasksRef = useRef(new Set());
   const inferenceRanRef = useRef('');
   const lastNextCueRef = useRef('');
   const dispatchRef = useRef(dispatch);
+  const taskManagerRef = useRef(null);
   dispatchRef.current = dispatch;
 
-  const filteredByScope = useMemo(() => {
-    return tasks.filter((t) => {
-      if (projectFilter && t.projectId !== projectFilter) return false;
-      if (tagFilter && !(t.tags || []).includes(tagFilter)) return false;
-      return true;
-    });
-  }, [tasks, tagFilter, projectFilter]);
+  const { width: navWidth, beginResize: beginNavResize } = usePersistedSplitWidth('tasksNavWidth', {
+    defaultValue: 168,
+    min: 148,
+    max: 280,
+  });
 
-  const activeTasks = useMemo(
-    () => filteredByScope.filter((t) => !t.completed && t.status !== TASK_STATUS.COMPLETED),
-    [filteredByScope]
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
   );
 
-  const completedTasks = useMemo(
-    () => filteredByScope.filter((t) => t.completed || t.status === TASK_STATUS.COMPLETED),
-    [filteredByScope]
+  const liveTasks = useMemo(
+    () => tasks.filter((task) => !task.deleted),
+    [tasks]
   );
+
+  const scopedTasks = useMemo(
+    () => filterTasksForScope(tasks, {
+      scope: listScope,
+      projectId: projectFilter,
+      tagFilter,
+      todayKey,
+    }),
+    [tasks, listScope, projectFilter, tagFilter, todayKey]
+  );
+
+  const activeTasks = useMemo(() => {
+    if (listScope === 'completed' || listScope === 'deleted') return scopedTasks;
+    return scopedTasks.filter((task) => !isTaskCompleted(task));
+  }, [scopedTasks, listScope]);
+
+  const completedTasks = useMemo(() => {
+    if (listScope === 'completed' || listScope === 'deleted') return [];
+    return scopedTasks.filter((task) => isTaskCompleted(task));
+  }, [scopedTasks, listScope]);
 
   const allTags = useMemo(() => {
     const tagSet = new Set();
-    tasks.forEach((t) => (t.tags || []).forEach((tag) => tagSet.add(tag)));
+    liveTasks.forEach((t) => (t.tags || []).forEach((tag) => tagSet.add(tag)));
     return [...tagSet].sort();
-  }, [tasks]);
+  }, [liveTasks]);
 
   const { nextTask, nextTaskId, allPriorities, projects, recentSessions } = usePriorityEngine({
-    tasks,
+    tasks: liveTasks,
     currentEnergy,
   });
 
@@ -104,6 +177,12 @@ const TaskView = () => {
   }, [allPriorities, focusedTask?.id, nextTask, tasks]);
 
   useEffect(() => {
+    const tick = () => setTodayKey(localDateKey());
+    const id = window.setInterval(tick, 60000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
     });
@@ -113,9 +192,15 @@ const TaskView = () => {
   useEffect(() => {
     if (location.state?.openTaskForm) {
       setTaskFormSignal((n) => n + 1);
-      navigate(location.pathname, { replace: true, state: {} });
+      navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: {} });
     }
-  }, [location.state?.openTaskForm, location.pathname, navigate]);
+  }, [location.state?.openTaskForm, location.pathname, location.search, navigate]);
+
+  useEffect(() => {
+    if (!addingProject) return undefined;
+    newProjectInputRef.current?.focus();
+    return undefined;
+  }, [addingProject]);
 
   useEffect(() => {
     if (!currentUser || defaultsSeededRef.current) return;
@@ -128,9 +213,7 @@ const TaskView = () => {
         defaultsSeededRef.current = true;
         for (const name of ['Work', 'Study', 'Gym']) {
           await addDoc(collection(db, 'projects'), {
-            userId: currentUser.uid,
-            name,
-            executionMode: 'independent',
+            ...serializeProjectForDb({ name, priority: 'medium', schedulingPreference: 'flexible' }, currentUser.uid),
             createdAt: new Date().toISOString(),
           });
         }
@@ -163,7 +246,7 @@ const TaskView = () => {
   const tasksInferenceSig = useMemo(
     () =>
       tasks
-        .filter((t) => t.status !== TASK_STATUS.COMPLETED && !t.completed)
+        .filter((t) => !t.deleted && t.status !== TASK_STATUS.COMPLETED && !t.completed)
         .map((t) => `${t.id}:${Math.round(t.priorityScore || 0)}:${t.priority ?? 3}`)
         .join('|'),
     [tasks]
@@ -183,7 +266,7 @@ const TaskView = () => {
       };
 
       const incompleteTasks = tasks.filter(
-        (t) => t.status !== TASK_STATUS.COMPLETED && !t.completed
+        (t) => !t.deleted && t.status !== TASK_STATUS.COMPLETED && !t.completed
       );
 
       for (const task of incompleteTasks) {
@@ -283,65 +366,128 @@ const TaskView = () => {
     };
   }, [currentUser]);
 
+  const priorityById = useMemo(() => {
+    const map = new Map();
+    (allPriorities || []).forEach((p) => map.set(p.taskId, p));
+    return map;
+  }, [allPriorities]);
+
   const { focusTasks, secondaryTasks, otherTasks } = useMemo(() => {
-    if (!allPriorities || allPriorities.length === 0) {
+    if (listScope === 'completed' || listScope === 'deleted') {
       return { focusTasks: activeTasks, secondaryTasks: [], otherTasks: [] };
     }
 
-    const priorityMap = new Map();
-    allPriorities.forEach((p) => priorityMap.set(p.taskId, p));
+    const sortedTasks = sortTasksForList(activeTasks, sortMode, priorityById);
+    return { focusTasks: sortedTasks, secondaryTasks: [], otherTasks: [] };
+  }, [activeTasks, listScope, sortMode, priorityById]);
 
-    const sortedTasks = [...activeTasks].sort((a, b) => {
-      const blockedA = priorityMap.get(a.id)?.blocked ? 1 : 0;
-      const blockedB = priorityMap.get(b.id)?.blocked ? 1 : 0;
-      if (blockedA !== blockedB) return blockedA - blockedB;
-
-      const priorityA = priorityMap.get(a.id)?.priorityScore || 0;
-      const priorityB = priorityMap.get(b.id)?.priorityScore || 0;
-      if (priorityB !== priorityA) return priorityB - priorityA;
-
-      const orderA = Number(a.sortOrder ?? Number.MAX_SAFE_INTEGER);
-      const orderB = Number(b.sortOrder ?? Number.MAX_SAFE_INTEGER);
-      if (orderA !== orderB) return orderA - orderB;
-
-      return String(a.id).localeCompare(String(b.id));
-    });
-
-    return {
-      focusTasks: sortedTasks.slice(0, 3),
-      secondaryTasks: sortedTasks.slice(3, 5),
-      otherTasks: sortedTasks.slice(5),
-    };
-  }, [activeTasks, allPriorities]);
+  const handleSortModeChange = (nextMode) => {
+    const mode = normalizeTaskSortMode(nextMode);
+    setSortMode(mode);
+    saveTaskSortMode(mode);
+  };
 
   const createProject = async (name) => {
     if (!currentUser) return null;
     const ref = await addDoc(collection(db, 'projects'), {
-      userId: currentUser.uid,
-      name,
-      executionMode: 'independent',
+      ...serializeProjectForDb({ name, priority: 'medium', schedulingPreference: 'flexible' }, currentUser.uid),
       createdAt: new Date().toISOString(),
     });
+    trackProjectCreated({ source: 'user' });
     return ref.id;
   };
 
-  const renameProject = async (projectId, name) => {
-    if (!currentUser || !projectId || !name.trim()) return;
+  const resetProjectComposer = () => {
+    setAddingProject(false);
+    setNewProjectName('');
+    setCreatingProject(false);
+  };
+
+  const handleCreateProjectFromNav = async (event) => {
+    event?.preventDefault?.();
+    const name = newProjectName.trim();
+    if (!name || creatingProject) return;
+    try {
+      setCreatingProject(true);
+      const id = await createProject(name);
+      resetProjectComposer();
+      if (id) {
+        setListScope('project');
+        setProjectFilter(id);
+        showToast('Project created', { sound: false, duration: 2200 });
+      }
+    } catch (error) {
+      console.error('Error creating project:', error);
+      setCreatingProject(false);
+      showToast('Could not create project', { sound: false, duration: 2200 });
+    }
+  };
+
+  const updateProject = async (projectId, updates) => {
+    if (!currentUser || !projectId) return;
+    const payload = serializeProjectForDb(updates, currentUser.uid);
+    await updateDoc(doc(db, 'projects', projectId), payload);
+  };
+
+  const archiveProject = async (projectId) => {
+    if (!currentUser || !projectId) return;
+    const confirmed = await confirm({
+      title: 'Archive project?',
+      message: 'The project will be hidden from your active list. Tasks and history are preserved.',
+      confirmLabel: 'Archive project',
+    });
+    if (!confirmed) return;
     await updateDoc(doc(db, 'projects', projectId), {
-      name: name.trim(),
+      archived: true,
       updatedAt: new Date().toISOString(),
     });
+    if (projectFilter === projectId) {
+      setProjectFilter('');
+      setListScope('inbox');
+    }
+    setEditingProjectId(null);
+    showToast('Project archived', { sound: false, duration: 2200 });
   };
+
+  const restoreProject = async (projectId) => {
+    if (!currentUser || !projectId) return;
+    await updateDoc(doc(db, 'projects', projectId), {
+      archived: false,
+      updatedAt: new Date().toISOString(),
+    });
+    showToast('Project restored', { sound: false, duration: 2200 });
+  };
+
 
   const deleteProject = async (projectId) => {
     if (!currentUser || !projectId) return;
-    if (!window.confirm('Delete this project? Tasks will stay but lose project assignment.')) return;
+    const confirmed = await confirm({
+      title: 'Delete project?',
+      message: 'Tasks will stay but lose project assignment.',
+      confirmLabel: 'Delete project',
+    });
+    if (!confirmed) return;
+    const relatedTasks = tasks.filter((task) => task.projectId === projectId);
+    await Promise.all(
+      relatedTasks.map((task) => updateDoc(doc(db, 'tasks', task.id), {
+        projectId: null,
+        updatedAt: new Date().toISOString(),
+      }))
+    );
     await deleteDoc(doc(db, 'projects', projectId));
-    if (projectFilter === projectId) setProjectFilter('');
+    if (projectFilter === projectId) {
+      setProjectFilter('');
+      setListScope('inbox');
+    }
+    setEditingProjectId(null);
   };
 
   const reorderTasks = async (orderedTaskIds) => {
     if (!currentUser) return;
+    // Dragging always becomes the user's custom order, even if a criterion was selected.
+    if (sortMode !== TASK_SORT_MODES.MANUAL) {
+      handleSortModeChange(TASK_SORT_MODES.MANUAL);
+    }
     const writes = orderedTaskIds.map((id, index) =>
       updateDoc(doc(db, 'tasks', id), {
         sortOrder: index,
@@ -362,12 +508,25 @@ const TaskView = () => {
         }
         : captureEstimateMetadataForTask(taskData);
 
+      const maxSortOrder = tasks.reduce((max, task) => {
+        if (task.deleted || isTaskCompleted(task)) return max;
+        const order = Number(task.sortOrder);
+        return Number.isFinite(order) ? Math.max(max, order) : max;
+      }, -1);
+
       const docRef = await addDoc(collection(db, 'tasks'), {
         ...serializeTaskForDb({
           ...taskData,
           ...estimateMeta,
+          sortOrder: maxSortOrder + 1,
           status: TASK_STATUS.PENDING,
         }, currentUser.uid),
+      });
+      trackTaskCreated({
+        has_due_date: Boolean(taskData.deadline || taskData.hardDeadline || taskData.softDeadline),
+        has_project: Boolean(taskData.projectId),
+        has_priority: taskData.priority != null && taskData.priority !== '',
+        source: taskData.rawInput ? 'capture' : 'form',
       });
       return docRef.id;
     } catch (error) {
@@ -403,10 +562,55 @@ const TaskView = () => {
   const deleteTask = async (taskId) => {
     if (!currentUser) return;
     try {
-      await deleteDoc(doc(db, 'tasks', taskId));
+      const existing = tasks.find((task) => task.id === taskId);
+      if (existing?.deleted) {
+        await deleteDoc(doc(db, 'tasks', taskId));
+        return;
+      }
+      const now = new Date().toISOString();
+      await updateDoc(doc(db, 'tasks', taskId), {
+        deleted: true,
+        deletedAt: now,
+        updatedAt: now,
+      });
     } catch (error) {
       console.error('Error deleting task: ', error);
     }
+  };
+
+  const restoreDeletedTask = async (taskId) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'tasks', taskId), {
+        deleted: false,
+        deletedAt: null,
+        updatedAt: new Date().toISOString(),
+      });
+      showToast('Task restored', { sound: false, duration: 2200 });
+    } catch (error) {
+      console.error('Error restoring task: ', error);
+    }
+  };
+
+  const handleTaskDelete = async (taskId, options = {}) => {
+    const existing = tasks.find((task) => task.id === taskId);
+    if (existing?.deleted) {
+      if (!options.alreadyConfirmed) {
+        const confirmed = await confirm({
+          title: 'Delete forever?',
+          message: 'This task will be permanently removed.',
+          confirmLabel: 'Delete forever',
+        });
+        if (!confirmed) return;
+      }
+      try {
+        await deleteDoc(doc(db, 'tasks', taskId));
+      } catch (error) {
+        console.error('Error permanently deleting task: ', error);
+      }
+      return;
+    }
+    await deleteTask(taskId);
   };
 
   const setTaskCompletion = async (taskId, completed) => {
@@ -422,6 +626,9 @@ const TaskView = () => {
     const payload = { ...completionMeta };
     if (completed && task.subtasks?.length) {
       payload.subtasks = serializeSubtasks(completeAllSubtasks(task.subtasks));
+    }
+    if (completed && !task.completed) {
+      trackTaskCompleted();
     }
     await updateDoc(taskRef, payload);
   };
@@ -501,68 +708,315 @@ const TaskView = () => {
 
   const projectList = useMemo(() => {
     if (!(projects instanceof Map)) return [];
-    return [...projects.values()].sort((a, b) =>
-      String(a.name || '').localeCompare(String(b.name || ''))
-    );
+    return [...projects.values()]
+      .filter((p) => showArchivedProjects || !p.archived)
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  }, [projects, showArchivedProjects]);
+
+  const archivedProjectCount = useMemo(() => {
+    if (!(projects instanceof Map)) return 0;
+    return [...projects.values()].filter((p) => p.archived).length;
   }, [projects]);
 
+  const selectedProject = useMemo(() => {
+    if (listScope !== 'project' || !projectFilter || !(projects instanceof Map)) return null;
+    return projects.get(projectFilter) || null;
+  }, [listScope, projectFilter, projects]);
+
+  const selectedProjectSummary = useMemo(
+    () => buildProjectSummaryParts(selectedProject),
+    [selectedProject]
+  );
+
+  const editingProject = editingProjectId && projects instanceof Map
+    ? projects.get(editingProjectId)
+    : null;
+
+  const activeDragTask = useMemo(
+    () => (activeDragTaskId ? tasks.find((task) => task.id === activeDragTaskId) : null),
+    [activeDragTaskId, tasks],
+  );
+
+  const assignTaskToProject = async (taskId, nextProjectId) => {
+    const task = tasks.find((item) => item.id === taskId);
+    if (!task) return;
+
+    const currentProjectId = task.projectId || null;
+    if (currentProjectId === nextProjectId) return;
+
+    await updateTaskFields(taskId, { projectId: nextProjectId });
+
+    const nextName = nextProjectId && projects instanceof Map
+      ? (projects.get(nextProjectId)?.name || 'Untitled')
+      : null;
+    showToast(nextName ? `Moved to ${nextName}` : 'Removed from project', {
+      sound: false,
+      duration: 2200,
+    });
+  };
+
+  const handleWorkspaceDragStart = (event) => {
+    setActiveDragTaskId(String(event.active.id));
+    const initial = event.active.rect?.current?.initial;
+    // Lock width only — height follows mirrored content so nothing clips.
+    if (initial && Number.isFinite(initial.width) && initial.width > 0) {
+      setActiveDragRect({ width: Math.round(initial.width) });
+    } else {
+      const id = String(event.active.id).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const node = document.querySelector(`[data-task-id="${id}"]`);
+      const box = node?.getBoundingClientRect();
+      setActiveDragRect(box ? { width: Math.round(box.width) } : null);
+    }
+  };
+
+  const handleWorkspaceDragCancel = () => {
+    setActiveDragTaskId(null);
+    setActiveDragRect(null);
+  };
+
+  const handleWorkspaceDragEnd = async (event) => {
+    const { active, over } = event;
+    setActiveDragTaskId(null);
+    setActiveDragRect(null);
+    if (!over) return;
+
+    const nextProjectId = parseProjectDropId(over.id);
+    if (nextProjectId !== undefined) {
+      const target = projectList.find((p) => p.id === nextProjectId);
+      if (nextProjectId && target?.archived) return;
+      await assignTaskToProject(String(active.id), nextProjectId);
+      return;
+    }
+
+    await taskManagerRef.current?.handleSortableDragEnd?.(event);
+  };
+
+  const selectInbox = () => {
+    setListScope('inbox');
+    setProjectFilter('');
+  };
+
+  const selectToday = () => {
+    setListScope('today');
+    setProjectFilter('');
+  };
+
+  const selectCompleted = () => {
+    setListScope('completed');
+    setProjectFilter('');
+  };
+
+  const selectDeleted = () => {
+    setListScope('deleted');
+    setProjectFilter('');
+  };
+
+  const selectProject = (projectId) => {
+    setListScope('project');
+    setProjectFilter(projectId);
+  };
+
+  const workspaceTitle = selectedProject
+    ? (selectedProject.name || 'Untitled')
+    : listScope === 'today'
+      ? 'Today'
+      : listScope === 'completed'
+        ? 'Completed'
+        : listScope === 'deleted'
+          ? 'Deleted'
+          : 'Tasks';
+
+  const workspaceSubtitle = listScope === 'today'
+    ? new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
+    : listScope === 'completed'
+      ? 'Finished tasks from every project'
+      : listScope === 'deleted'
+        ? 'Restore a task or delete it forever'
+        : null;
+
+  const listEmptyCopy = listScope === 'today'
+    ? 'Nothing due today.'
+    : listScope === 'completed'
+      ? 'No completed tasks yet.'
+      : listScope === 'deleted'
+        ? 'Deleted is empty.'
+        : 'Nothing here yet. Type above and press Enter to capture your first task.';
+
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.25 }}
-      className="task-workspace page-shell"
+    <DndContext
+      sensors={dndSensors}
+      collisionDetection={projectDropCollisionDetection}
+      onDragStart={handleWorkspaceDragStart}
+      onDragEnd={handleWorkspaceDragEnd}
+      onDragCancel={handleWorkspaceDragCancel}
     >
-      <aside className="zen-project-nav">
-        <div className="metadata-label" style={{ padding: '0 var(--spacing-2)', marginBottom: 'var(--spacing-1)' }}>
-          Projects
-        </div>
+    <div
+      className="task-workspace page-shell"
+      style={{ '--tasks-nav-width': `${navWidth}px` }}
+    >
+      <aside className="zen-project-nav" style={{ width: navWidth, flexBasis: navWidth }} data-coachmark="tasks-projects">
+        <ProjectNavDropTarget
+          dropId={UNASSIGNED_PROJECT_DROP_ID}
+          className={`zen-project-nav__item${listScope === 'inbox' ? ' zen-project-nav__item--active' : ''}`}
+          onClick={selectInbox}
+          title="Drop a task here to remove it from a project"
+        >
+          Tasks
+        </ProjectNavDropTarget>
         <button
           type="button"
-          className={`zen-project-nav__item${!projectFilter ? ' zen-project-nav__item--active' : ''}`}
-          onClick={() => setProjectFilter('')}
+          className={`zen-project-nav__item${listScope === 'today' ? ' zen-project-nav__item--active' : ''}`}
+          onClick={selectToday}
         >
-          All tasks
+          Today
         </button>
-        {projectList.map((p) => (
-          <button
+        <h2 className="zen-project-nav__heading">
+          <span className="zen-project-nav__heading-title">Projects</span>
+          <span className="zen-project-nav__heading-rule" aria-hidden="true" />
+        </h2>
+        {projectList.map((p) => {
+          const accentStyle = resolveProjectColor(p) ? getProjectAccentStyle(p.color) : undefined;
+          return (
+          <ProjectNavDropTarget
             key={p.id}
-            type="button"
-            className={`zen-project-nav__item${projectFilter === p.id ? ' zen-project-nav__item--active' : ''}`}
-            onClick={() => setProjectFilter(p.id)}
-            title={p.executionMode === 'sequential' ? 'Sequential project' : undefined}
+            dropId={getProjectDropId(p.id)}
+            disabled={Boolean(p.archived)}
+            className={`zen-project-nav__item zen-project-nav__item--colored${listScope === 'project' && projectFilter === p.id ? ' zen-project-nav__item--active' : ''}${p.archived ? ' zen-project-nav__item--archived' : ''}`}
+            style={accentStyle}
+            onClick={() => selectProject(p.id)}
+            title={p.archived ? 'Restore this project before adding tasks' : `Drop a task to move it to ${p.name || 'Untitled'}`}
           >
-            {p.name || 'Untitled'}
+            <ProjectNavIndicator project={p} />
+            <span className="project-color-label__text">{p.name || 'Untitled'}</span>
+          </ProjectNavDropTarget>
+          );
+        })}
+        {archivedProjectCount > 0 && (
+          <button
+            type="button"
+            className="zen-project-nav__item zen-project-nav__item--toggle"
+            onClick={() => setShowArchivedProjects((v) => !v)}
+          >
+            {showArchivedProjects ? 'Hide archived' : `Show archived (${archivedProjectCount})`}
           </button>
-        ))}
-        {projectFilter && (
-          <div style={{ marginTop: 'var(--spacing-2)', paddingTop: 'var(--spacing-2)', borderTop: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <button
-              type="button"
-              className="zen-project-nav__item"
-              onClick={async () => {
-                const p = projectList.find((x) => x.id === projectFilter);
-                const name = window.prompt('Rename project', p?.name || '');
-                if (name?.trim()) await renameProject(projectFilter, name);
+        )}
+        {addingProject ? (
+          <form className="zen-project-nav__composer" onSubmit={handleCreateProjectFromNav}>
+            <input
+              ref={newProjectInputRef}
+              type="text"
+              value={newProjectName}
+              onChange={(e) => setNewProjectName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  resetProjectComposer();
+                }
               }}
-            >
-              Rename
-            </button>
+              placeholder="Project name"
+              aria-label="New project name"
+              className="zen-project-nav__composer-input"
+              maxLength={80}
+              disabled={creatingProject}
+            />
+            <div className="zen-project-nav__composer-actions">
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm zen-project-nav__composer-submit"
+                disabled={creatingProject || !newProjectName.trim()}
+              >
+                Add
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={resetProjectComposer}
+                disabled={creatingProject}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="zen-project-nav__item zen-project-nav__add"
+            onClick={() => setAddingProject(true)}
+          >
+            <HiPlus className="zen-project-nav__add-icon" aria-hidden="true" />
+            Add project
+          </button>
+        )}
+        {listScope === 'project' && projectFilter && (
+          <div className="zen-project-nav__actions">
             <button
               type="button"
               className="zen-project-nav__item"
-              style={{ color: 'var(--danger-color)' }}
-              onClick={() => deleteProject(projectFilter)}
+              onClick={() => setEditingProjectId(projectFilter)}
             >
-              Delete
+              Edit project
             </button>
+            {selectedProject?.archived && (
+              <button
+                type="button"
+                className="zen-project-nav__item"
+                onClick={() => restoreProject(projectFilter)}
+              >
+                Restore
+              </button>
+            )}
           </div>
         )}
+        <h2 className="zen-project-nav__heading zen-project-nav__heading--footer">
+          <span className="zen-project-nav__heading-title">Archive</span>
+          <span className="zen-project-nav__heading-rule" aria-hidden="true" />
+        </h2>
+        <button
+          type="button"
+          className={`zen-project-nav__item${listScope === 'completed' ? ' zen-project-nav__item--active' : ''}`}
+          onClick={selectCompleted}
+        >
+          Completed
+        </button>
+        <button
+          type="button"
+          className={`zen-project-nav__item${listScope === 'deleted' ? ' zen-project-nav__item--active' : ''}`}
+          onClick={selectDeleted}
+        >
+          Deleted
+        </button>
       </aside>
+      <div
+        className="zen-split-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize projects sidebar"
+        onPointerDown={beginNavResize}
+      />
 
       <div className="task-workspace__main">
         <header className="task-workspace__header">
-          <h1 className="task-workspace__title">Tasks</h1>
+          <ProjectHeaderAccent project={selectedProject} className="task-workspace__heading">
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--spacing-3)', minWidth: 0 }}>
+              {selectedProject && <ProjectIconBadge project={selectedProject} size="lg" />}
+              <div style={{ minWidth: 0 }}>
+                <h1 className="task-workspace__title">
+                  {workspaceTitle}
+                </h1>
+                {workspaceSubtitle && (
+                  <p className="task-workspace__project-meta">{workspaceSubtitle}</p>
+                )}
+                {selectedProject && selectedProjectSummary.length > 0 && (
+                  <p className="task-workspace__project-meta">
+                    {selectedProjectSummary.join(' · ')}
+                  </p>
+                )}
+                {selectedProject?.description && (
+                  <p className="task-workspace__project-description">{selectedProject.description}</p>
+                )}
+              </div>
+            </div>
+          </ProjectHeaderAccent>
           <button
             type="button"
             onClick={() => setShowPriorityExplanations(!showPriorityExplanations)}
@@ -572,12 +1026,8 @@ const TaskView = () => {
           </button>
         </header>
 
-        {nextTask && !nextTask.task.completed && !nextTask.blocked && (
-          <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="task-workspace__recommendation"
-          >
+        {listScope !== 'completed' && listScope !== 'deleted' && nextTask && !nextTask.task.completed && !nextTask.blocked && (
+          <div className="task-workspace__recommendation">
             <HiLightningBolt className="icon icon-lg" style={{ color: 'var(--primary-color)', flexShrink: 0 }} />
             <div className="task-workspace__recommendation-body">
               <div className="task-workspace__recommendation-title">
@@ -586,7 +1036,7 @@ const TaskView = () => {
               <div className="task-workspace__recommendation-meta">
                 {nextTask.explanation} · {getUserPriorityLabel(nextTask.task.priority)}
                 {showPriorityExplanations && Number.isFinite(nextTask.priorityScore) && (
-                  <> · Score {Math.round(nextTask.priorityScore)}</>
+                  <> · {getPriorityBand(nextTask.priorityScore)}</>
                 )}
               </div>
             </div>
@@ -597,45 +1047,65 @@ const TaskView = () => {
             >
               Begin focus
             </button>
-          </motion.div>
+          </div>
         )}
 
-        {allTags.length > 0 && (
+        {listScope !== 'completed' && listScope !== 'deleted' && (
           <div className="task-workspace__filters">
-            <select
-              value={tagFilter}
-              onChange={(e) => setTagFilter(e.target.value)}
-              aria-label="Filter by tag"
+            <GlideSelect
               className="task-workspace__filter-select"
-            >
-              <option value="">All tags</option>
-              {allTags.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+              ariaLabel="Sort tasks"
+              size="sm"
+              value={sortMode}
+              options={TASK_SORT_OPTIONS.map((option) => ({
+                value: option.id,
+                label: option.label,
+              }))}
+              onChange={(next) => handleSortModeChange(next)}
+              rememberPosition
+            />
+            {allTags.length > 0 && (
+              <GlideSelect
+                className="task-workspace__filter-select"
+                ariaLabel="Filter by tag"
+                size="sm"
+                value={tagFilter}
+                options={[
+                  { value: '', label: 'All tags' },
+                  ...allTags.map((t) => ({ value: t, label: t })),
+                ]}
+                onChange={(next) => setTagFilter(next)}
+                rememberPosition
+              />
+            )}
           </div>
         )}
 
         <TaskManager
+          ref={taskManagerRef}
           focusTasks={focusTasks}
           secondaryTasks={secondaryTasks}
           otherTasks={otherTasks}
           completedTasks={completedTasks}
           onAddTask={addTask}
           onUpdateTask={updateTask}
-          onDeleteTask={deleteTask}
+          onDeleteTask={handleTaskDelete}
+          onRestoreTask={restoreDeletedTask}
           onToggleComplete={toggleTaskComplete}
           onStartFocusMode={handleRequestStart}
           onUpdateTaskFields={updateTaskFields}
-          onReorderTasks={reorderTasks}
+          onReorderTasks={listScope === 'completed' || listScope === 'deleted' ? undefined : reorderTasks}
           allPriorities={allPriorities}
           showPriorityExplanations={showPriorityExplanations}
           projects={projects}
           openTaskFormSignal={taskFormSignal}
-          defaultProjectId={projectFilter}
+          defaultProjectId={listScope === 'project' ? projectFilter : ''}
           onCreateProject={createProject}
+          taskCatalog={tasks}
+          listKind={listScope === 'completed' || listScope === 'deleted' ? listScope : 'open'}
+          hideCapture={listScope === 'completed' || listScope === 'deleted'}
+          emptyCopy={listEmptyCopy}
+          showProjectMeta={listScope !== 'project'}
         />
       </div>
 
@@ -661,7 +1131,8 @@ const TaskView = () => {
                 : {}),
             });
 
-            if (completed) {
+            if (completed && !task.completed) {
+              trackTaskCompleted();
               showToast('Task complete', {
                 sound: true,
                 duration: 5000,
@@ -697,7 +1168,45 @@ const TaskView = () => {
           onClose={() => setPendingTask(null)}
         />
       )}
-    </motion.div>
+
+      <ProjectSettingsModal
+        open={Boolean(editingProject)}
+        project={editingProject}
+        onClose={() => setEditingProjectId(null)}
+        onSave={async (updates) => {
+          if (!editingProjectId) return;
+          await updateProject(editingProjectId, updates);
+          showToast('Project settings saved', { sound: false, duration: 2200 });
+        }}
+        onArchive={async () => {
+          if (!editingProjectId) return;
+          await archiveProject(editingProjectId);
+        }}
+        onDelete={async () => {
+          if (!editingProjectId) return;
+          await deleteProject(editingProjectId);
+        }}
+      />
+    </div>
+    <DragOverlay dropAnimation={null}>
+      {activeDragTask ? (
+        <div
+          className="task-drag-overlay-shell"
+          style={{
+            width: activeDragRect?.width ? `${activeDragRect.width}px` : undefined,
+          }}
+        >
+          <TaskItem
+            task={activeDragTask}
+            projects={projects}
+            showProjectMeta={!projectFilter}
+            isDragOverlay
+            isSelected={false}
+          />
+        </div>
+      ) : null}
+    </DragOverlay>
+    </DndContext>
   );
 };
 

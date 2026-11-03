@@ -7,6 +7,13 @@ import { buildWorkSessions } from './passes/buildWorkSessions.js';
 import { enforcePlanningHorizon } from './passes/enforcePlanningHorizon.js';
 import { generateExecutionBlocks } from './passes/generateExecutionBlocks.js';
 import { enrichContextWithPlanningHorizon, findPlanningHorizonViolations } from './planningHorizon.js';
+import { ExecutionBlockType } from '../models/ExecutionBlock.ts';
+import {
+  buildConstraintConflict,
+  dedupeConstraintConflicts,
+  formatClock,
+  formatClockRange,
+} from './conflictPolicy.js';
 
 /** @typedef {import('../models/ExecutionContext.ts').ExecutionContext} ExecutionContext */
 /** @typedef {import('../models/ExecutionTimeline.ts').ExecutionTimeline} ExecutionTimeline */
@@ -20,6 +27,7 @@ import { enrichContextWithPlanningHorizon, findPlanningHorizonViolations } from 
  * @property {Array<{ task: import('../models/ExecutionTask.ts').ExecutionTask, score: import('../models/TaskPriorityScore.ts').TaskPriorityScore }>} scoredTasks
  * @property {import('../models/WorkSession.ts').WorkSession[]} sessions
  * @property {import('../explain/placementFactors.js').PlacementRecord[]} placements
+ * @property {object[]} constraintConflicts
  * @property {ExecutionContext} context
  * @property {string} version
  */
@@ -64,6 +72,11 @@ export function runSchedulerV1(context, options = {}) {
     deferredTasks: pass4.deferredTasks,
   }, options);
 
+  const constraintConflicts = dedupeConstraintConflicts([
+    ...(pass1.constraintConflicts ?? []),
+    ...describeTasksYieldingToFixedBlocks(pass6.timeline, schedulingContext),
+  ]);
+
   if (import.meta.env?.DEV) {
     const violations = findPlanningHorizonViolations(pass6.timeline, schedulingContext);
     if (violations.length > 0) {
@@ -83,7 +96,51 @@ export function runSchedulerV1(context, options = {}) {
     scoredTasks: pass3.scoredTasks,
     sessions: pass5.sessions,
     placements: pass5.placements,
+    constraintConflicts,
     context: schedulingContext,
     version: '1.0.0',
   };
+}
+
+/**
+ * When a task is placed immediately after a locked calendar/fixed commitment,
+ * explain that the immovable block won the overlap.
+ *
+ * @param {import('../models/ExecutionTimeline.ts').ExecutionTimeline} timeline
+ * @param {ExecutionContext} context
+ */
+function describeTasksYieldingToFixedBlocks(timeline, context) {
+  const buffer = context.constraints?.bufferMinutes ?? 0;
+  const fixedBlocks = timeline.blocks.filter((block) => (
+    block.type === ExecutionBlockType.COMMITMENT
+    && (block.isLocked || block.conflictPolicy === 'fixed' || String(block.category ?? '') === 'calendar')
+  ));
+  const taskBlocks = timeline.blocks.filter((block) => block.type === ExecutionBlockType.TASK);
+  const seenTasks = new Set();
+  const notes = [];
+
+  for (const task of taskBlocks) {
+    if (!task.taskId || seenTasks.has(task.taskId)) continue;
+    const blocker = fixedBlocks.find((block) => (
+      block.dateKey === task.dateKey
+      && (task.startMinutes === block.endMinutes || task.startMinutes === block.endMinutes + buffer)
+    ));
+    if (!blocker) continue;
+    seenTasks.add(task.taskId);
+    notes.push(buildConstraintConflict({
+      type: 'calendar-task',
+      code: 'fixed.task_rescheduled',
+      severity: 'low',
+      requiresUserDecision: false,
+      commitmentId: blocker.commitmentId,
+      taskId: task.taskId,
+      dateKey: task.dateKey,
+      startMinutes: task.startMinutes,
+      endMinutes: task.endMinutes,
+      previousStartMinutes: blocker.endMinutes,
+      message: `${blocker.title} from ${formatClockRange(blocker.startMinutes, blocker.endMinutes)} is fixed, so ${task.title} was moved to ${formatClock(task.startMinutes)}. You can restore the previous time.`,
+    }));
+  }
+
+  return notes;
 }

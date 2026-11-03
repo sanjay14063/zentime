@@ -1,9 +1,8 @@
-/**
- * Normalize focus / pomodoro session durations for analytics.
- *
- * Guards against corrupt values (seconds stored as minutes, runaway wall-clock
- * logging, or bad task estimates feeding the timer).
- */
+import {
+  interpretDurationMinutes,
+  resolveSessionProjectId,
+  selectFocusSessions,
+} from './focusSessionRecord.js';
 
 /** Max minutes counted toward stats for a single session. */
 export const MAX_SESSION_DURATION_MINUTES = 240;
@@ -11,7 +10,7 @@ export const MAX_SESSION_DURATION_MINUTES = 240;
 /** Max minutes for a Focus Mode timer bout. */
 export const MAX_FOCUS_TIMER_MINUTES = 180;
 
-/** Default when duration is missing. */
+/** Default when a live timer has no estimate — not used for historical totals. */
 export const DEFAULT_SESSION_MINUTES = 25;
 
 /**
@@ -29,19 +28,9 @@ export function parseDurationMinutes(value) {
  * @returns {number}
  */
 export function normalizeSessionDurationMinutes(session = {}) {
-  const raw = parseDurationMinutes(session.actualDurationMinutes)
-    ?? parseDurationMinutes(session.duration)
-    ?? DEFAULT_SESSION_MINUTES;
-
-  // Legacy bad rows: seconds stored in `duration` (e.g. 1500 for a 25-min session).
-  if (raw > MAX_SESSION_DURATION_MINUTES && raw <= MAX_SESSION_DURATION_MINUTES * 60) {
-    const asSeconds = Math.round(raw / 60);
-    if (asSeconds >= 1 && asSeconds <= MAX_SESSION_DURATION_MINUTES) {
-      return asSeconds;
-    }
-  }
-
-  return Math.min(raw, MAX_SESSION_DURATION_MINUTES);
+  const minutes = interpretDurationMinutes(session);
+  if (!(minutes > 0)) return 0;
+  return Math.min(minutes, MAX_SESSION_DURATION_MINUTES);
 }
 
 /**
@@ -63,7 +52,7 @@ export function clampFocusTimerMinutes(
  * @returns {string}
  */
 export function resolveProjectDisplayName(projectId, projects) {
-  if (!projectId) return 'General';
+  if (!projectId) return 'No project';
 
   if (projects instanceof Map) {
     const name = projects.get(projectId)?.name;
@@ -84,26 +73,19 @@ export function resolveProjectDisplayName(projectId, projects) {
  * @returns {Array<{ id: string, name: string, minutes: number }>}
  */
 export function computeProjectTime(sessions, tasks, projects, { limit = 5 } = {}) {
-  const taskProject = new Map(
-    tasks.map((t) => [t.id, t.projectId || t.project || null]),
-  );
-
   /** @type {Record<string, { id: string, name: string, minutes: number }>} */
   const byProject = {};
 
-  sessions
-    .filter((s) => s.completed !== false && !s.skipped)
-    .forEach((s) => {
-      const projectId = s.taskId ? taskProject.get(s.taskId) : null;
-      const key = projectId || 'general';
-      const name = resolveProjectDisplayName(projectId, projects);
-      const minutes = normalizeSessionDurationMinutes(s);
+  selectFocusSessions(sessions).sessions.forEach((entry) => {
+    const projectId = resolveSessionProjectId(entry.record, tasks);
+    const key = projectId || 'unassigned';
+    const name = resolveProjectDisplayName(projectId, projects);
 
-      if (!byProject[key]) {
-        byProject[key] = { id: key, name, minutes: 0 };
-      }
-      byProject[key].minutes += minutes;
-    });
+    if (!byProject[key]) {
+      byProject[key] = { id: key, name, minutes: 0 };
+    }
+    byProject[key].minutes += entry.minutes;
+  });
 
   return Object.values(byProject)
     .sort((a, b) => b.minutes - a.minutes)
@@ -118,8 +100,10 @@ export function computeProjectTime(sessions, tasks, projects, { limit = 5 } = {}
  */
 export function formatFocusHoursLabel(minutes) {
   if (!Number.isFinite(minutes) || minutes <= 0) return '0m';
-  if (minutes < 60) return `${Math.round(minutes)}m`;
-  const hours = minutes / 60;
-  if (hours < 10) return `${hours.toFixed(1)}h`;
-  return `${Math.round(hours)}h`;
+  const total = Math.round(minutes);
+  const hours = Math.floor(total / 60);
+  const rem = total % 60;
+  if (hours <= 0) return `${rem}m`;
+  if (rem === 0) return hours === 1 ? '1h' : `${hours}h`;
+  return `${hours}h ${rem}m`;
 }

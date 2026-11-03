@@ -12,7 +12,7 @@ export type EnergyLevel = 'low' | 'medium' | 'high';
 export type SessionKindName = string;
 
 /** Recovery classification emitted between sessions. */
-export type RecoveryKind = 'micro' | 'medium' | 'long' | 'lunch';
+export type RecoveryKind = 'micro' | 'medium' | 'long' | 'lunch' | 'free';
 
 /** One task allocation inside a session. */
 export interface SessionTaskAllocation {

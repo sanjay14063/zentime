@@ -9,11 +9,12 @@ import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { HiX, HiCheck, HiSparkles } from 'react-icons/hi';
 import { parse, format, addDays, startOfWeek, addWeeks } from 'date-fns';
-import { createOneOffEvent } from '../services/dataModels';
-import { db } from '../firebase/config';
+import { buildOneOffEventUpdate, createOneOffEvent } from '../services/dataModels';
+import { auth, db } from '../firebase/config';
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
+import GlideSelect from './GlideSelect';
 
-const OneOffEventForm = ({ event, onSave, onCancel, userId }) => {
+const OneOffEventForm = ({ event, onSave, onCancel }) => {
   const [title, setTitle] = useState(event?.title || '');
   const [description, setDescription] = useState(event?.description || '');
   const [start, setStart] = useState(event?.start ? new Date(event.start) : new Date());
@@ -130,20 +131,22 @@ const OneOffEventForm = ({ event, onSave, onCancel, userId }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
-    const eventData = createOneOffEvent({
+    const ownerId = auth.currentUser?.uid;
+    if (!ownerId) return;
+
+    const fields = {
       title,
       description,
       start: start.toISOString(),
       end: end.toISOString(),
       type,
-    }, userId);
+    };
 
     try {
       if (event?.id) {
-        await updateDoc(doc(db, 'one_off_events', event.id), eventData);
+        await updateDoc(doc(db, 'one_off_events', event.id), buildOneOffEventUpdate(fields));
       } else {
-        await addDoc(collection(db, 'one_off_events'), eventData);
+        await addDoc(collection(db, 'one_off_events'), createOneOffEvent(fields, ownerId));
       }
       onSave();
     } catch (error) {
@@ -169,9 +172,9 @@ const OneOffEventForm = ({ event, onSave, onCancel, userId }) => {
       }}
     >
       <motion.div
-        initial={{ scale: 0.95, y: 20 }}
-        animate={{ scale: 1, y: 0 }}
-        exit={{ scale: 0.95, y: 20 }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
         onClick={(e) => e.stopPropagation()}
         style={{
           backgroundColor: 'var(--secondary-bg)',
@@ -220,9 +223,9 @@ const OneOffEventForm = ({ event, onSave, onCancel, userId }) => {
           <div style={{
             marginBottom: 'var(--spacing-4)',
             padding: 'var(--spacing-3)',
-            backgroundColor: 'rgba(35, 131, 226, 0.1)',
+            backgroundColor: 'var(--primary-tint)',
             borderRadius: 'var(--radius-md)',
-            border: '1px solid rgba(35, 131, 226, 0.3)',
+            border: '1px solid var(--primary-tint-border)',
           }}>
             <div style={{
               display: 'flex',
@@ -418,25 +421,20 @@ const OneOffEventForm = ({ event, onSave, onCancel, userId }) => {
             }}>
               Type
             </label>
-            <select
+            <GlideSelect
+              fullWidth
+              ariaLabel="Event type"
               value={type}
-              onChange={(e) => setType(e.target.value)}
-              style={{
-                width: '100%',
-                padding: 'var(--spacing-3)',
-                borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--input-border)',
-                backgroundColor: 'var(--input-bg)',
-                color: 'var(--text-color)',
-                fontSize: '14px',
-              }}
-            >
-              <option value="exam">Exam</option>
-              <option value="appointment">Appointment</option>
-              <option value="travel">Travel</option>
-              <option value="meeting">Meeting</option>
-              <option value="other">Other</option>
-            </select>
+              options={[
+                { value: 'exam', label: 'Exam' },
+                { value: 'appointment', label: 'Appointment' },
+                { value: 'travel', label: 'Travel' },
+                { value: 'meeting', label: 'Meeting' },
+                { value: 'other', label: 'Other' },
+              ]}
+              onChange={(next) => setType(next)}
+              rememberPosition
+            />
           </div>
 
           <div style={{

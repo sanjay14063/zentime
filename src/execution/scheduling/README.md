@@ -48,11 +48,21 @@ Three rounds run over the horizon, each reusing the previous round's leftover
 windows: sustainable capacity, then hard ceiling, then hard ceiling with energy
 compatibility relaxed so nothing is stranded.
 
-Recovery escalates from a micro break to a medium reset after the configured
-number of deep sessions, and to a long reset on a heavy day. Fatigue is counted
-since the last real recovery, not since morning, so a long break discharges it. A
-recovery block is only emitted when work will actually follow it, so a day never
-ends on a dangling break.
+A session earns a recovery block only when it runs at least
+`recovery.breakAfterSessionMinutes` (60), or when back-to-back shorter sessions
+reach `recovery.breakAfterFocusMinutes` (90) since the last break; otherwise the
+next session follows after `recovery.shortTransitionMinutes` (5). LAX books breaks
+sooner (45/60, 10-minute transitions), BEAST later (75/120). Recovery escalates
+from a micro break to a medium reset after the configured number of deep
+sessions, and to a long reset on a heavy day. Fatigue is counted since the last
+real recovery, not since morning, so a long break discharges it. A recovery block
+is only emitted when work will actually follow it, so a day never ends on a
+dangling break.
+
+The day's first session pays `startSelection.delayPenaltyPerHour` for every hour
+it opens after the earliest feasible start; later sessions stay anchored to the
+previous one. Peak hours and learned energy profiles can still justify a short
+wait, but commitments, availability, and the planning start are hard limits.
 
 ## Nothing here is hardcoded
 

@@ -18,6 +18,7 @@ import { getUserPriorityLabel } from '../services/priorityEngine';
 import { getCurrentEnergy } from '../services/energyAwareness';
 import { db, auth } from '../firebase/config';
 import { collection, query, where, onSnapshot, doc, updateDoc } from 'firebase/firestore';
+import { backdropMotion, modalMotion } from '../ui/motionPresets';
 import { onAuthStateChanged } from 'firebase/auth';
 import { HiLightningBolt, HiX, HiPlay } from 'react-icons/hi';
 import FocusMode from './FocusMode';
@@ -57,20 +58,23 @@ const DecisionButton = () => {
 
   // Fetch energy check-ins
   useEffect(() => {
-    if (currentUser) {
-      const checkInsRef = collection(db, 'energy_checkins');
-      const q = query(checkInsRef, where('userId', '==', currentUser.uid));
-      
-      const unsubscribe = onSnapshot(q, (snapshot) => {
-        const fetched = snapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        })).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-        setEnergyCheckIns(fetched);
-      });
-      
-      return () => unsubscribe();
+    if (!currentUser) {
+      setEnergyCheckIns([]);
+      return undefined;
     }
+
+    const checkInsRef = collection(db, 'energy_checkins');
+    const q = query(checkInsRef, where('userId', '==', currentUser.uid));
+      
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const fetched = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      })).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      setEnergyCheckIns(fetched);
+    });
+      
+    return () => unsubscribe();
   }, [currentUser]);
 
   useEffect(() => {
@@ -131,10 +135,7 @@ const DecisionButton = () => {
     <>
       {/* Floating Button */}
       <motion.button
-        initial={{ scale: 0 }}
-        animate={{ scale: 1 }}
-        whileHover={{ scale: 1.1 }}
-        whileTap={{ scale: 0.95 }}
+        type="button"
         onClick={() => setShowDecision(true)}
         style={{
           position: 'fixed',
@@ -155,7 +156,7 @@ const DecisionButton = () => {
           transition: 'all var(--transition-base)',
         }}
         onMouseEnter={(e) => {
-          e.currentTarget.style.boxShadow = '0 8px 24px rgba(35, 131, 226, 0.4)';
+          e.currentTarget.style.boxShadow = 'var(--shadow-lg), var(--glow-primary)';
         }}
         onMouseLeave={(e) => {
           e.currentTarget.style.boxShadow = 'var(--shadow-lg)';
@@ -168,34 +169,19 @@ const DecisionButton = () => {
       <AnimatePresence>
         {showDecision && (
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+            {...backdropMotion}
+            className="zen-overlay"
             onClick={() => setShowDecision(false)}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              backgroundColor: 'rgba(0, 0, 0, 0.5)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              zIndex: 1000,
-              padding: 'var(--spacing-4)',
-            }}
+            style={{ zIndex: 1000 }}
           >
             <motion.div
-              initial={{ scale: 0.95, y: 20 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.95, y: 20 }}
+              {...modalMotion}
+              className="zen-dialog"
               onClick={(e) => e.stopPropagation()}
               style={{
-                backgroundColor: 'var(--secondary-bg)',
-                borderRadius: 'var(--radius-lg)',
-                padding: 'var(--spacing-6)',
+                width: 'min(100%, 500px)',
                 maxWidth: '500px',
-                width: '100%',
-                border: '1px solid var(--border-color)',
-                boxShadow: 'var(--shadow-lg)',
+                padding: 'var(--spacing-6)',
               }}
             >
               <div style={{
@@ -260,9 +246,9 @@ const DecisionButton = () => {
                 }}>
                   <div style={{
                     padding: 'var(--spacing-4)',
-                    backgroundColor: 'rgba(35, 131, 226, 0.1)',
+                    backgroundColor: 'var(--primary-tint)',
                     borderRadius: 'var(--radius-md)',
-                    border: '1px solid rgba(35, 131, 226, 0.3)',
+                    border: '1px solid var(--primary-tint-border)',
                   }}>
                     <h3 style={{
                       fontSize: '20px',

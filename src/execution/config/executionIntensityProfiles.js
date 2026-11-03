@@ -76,6 +76,8 @@ export const EXECUTION_INTENSITY_PROFILES = {
         micro: { minMinutes: 10, maxMinutes: 12 },
         medium: { minMinutes: 18, maxMinutes: 25 },
         long: { minMinutes: 30, maxMinutes: 40 },
+        breakAfterSessionMinutes: 75,
+        breakAfterFocusMinutes: 120,
       },
       session: {
         startSelection: {
@@ -151,6 +153,9 @@ export const EXECUTION_INTENSITY_PROFILES = {
         micro: { minMinutes: 12, maxMinutes: 18 },
         medium: { minMinutes: 25, maxMinutes: 35 },
         long: { minMinutes: 35, maxMinutes: 50 },
+        breakAfterSessionMinutes: 45,
+        breakAfterFocusMinutes: 60,
+        shortTransitionMinutes: 10,
       },
       session: {
         startSelection: {

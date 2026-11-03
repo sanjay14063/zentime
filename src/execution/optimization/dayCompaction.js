@@ -23,7 +23,8 @@ import {
   groupBlocksIntoSessions,
   sessionGapMinutes,
 } from '../scheduling/sessions/groupSessions.js';
-import { computeScheduleShape } from './dayShape.js';
+import { CLOCK_GRANULARITY_MINUTES, ceilToClockGrid } from '../scheduling/utils.js';
+import { computeScheduleShape, schedulableDayStart } from './dayShape.js';
 import { assembleTimeline, partitionBlocks } from './passUtils.js';
 import { formatDayName } from './plannerHeuristics.js';
 import { canPlace, getFreeWindows, repositionTaskBlock } from './timelineUtils.js';
@@ -62,7 +63,12 @@ function faultOf(shape, config) {
 
   if (shape.isolatedSessionCount > 0) return 'isolated work';
   if (shape.edgeClustered && !shape.edgeClusteringForced) return 'work only at the day’s edges';
-  if (shape.couldFitMoreWork && shape.leadingIdleMinutes > config.day.maxIdleGapMinutes) {
+  // `couldFitMoreWork` alone never fired when all the work was already on this
+  // day, so a 14:40 start on an empty morning was never treated as a fault.
+  if (
+    (shape.couldFitMoreWork || shape.firstSessionCouldStartEarlier)
+    && shape.leadingIdleMinutes > config.day.maxIdleGapMinutes
+  ) {
     return `${formatDuration(shape.leadingIdleMinutes)} late start`;
   }
 
@@ -83,6 +89,9 @@ function faultOf(shape, config) {
  * @param {number} params.sessionGapMinutes
  * @param {number} params.stepMinutes
  * @param {boolean} params.allowFirstSession
+ * @param {number} params.keepGapUpToMinutes A gap no longer than this is a real
+ *   break and is preserved when the session before it moves
+ * @param {Map<string, TaskContextEntry>} [params.taskContext]
  * @returns {number} minutes of idle time removed
  */
 function compactDay({
@@ -95,6 +104,8 @@ function compactDay({
   sessionGapMinutes: maxSessionGap,
   stepMinutes,
   allowFirstSession,
+  keepGapUpToMinutes,
+  taskContext = new Map(),
 }) {
   const dayTasks = tasks
     .filter((t) => t.dateKey === dateKey)
@@ -103,17 +114,39 @@ function compactDay({
   const sessions = groupBlocksIntoSessions(dayTasks, maxSessionGap);
   let removed = 0;
   let previousEnd = null;
+  let previousOriginalEnd = null;
 
   for (const [index, session] of sessions.entries()) {
     const isFirst = index === 0;
+    const originalGap = previousOriginalEnd == null ? null : session.startMinutes - previousOriginalEnd;
+    previousOriginalEnd = session.endMinutes;
+
     if (session.blocks.some((b) => b.isLocked)) {
       previousEnd = session.endMinutes;
       continue;
     }
 
-    const earliestAllowed = isFirst
-      ? (allowFirstSession ? dayStart : session.startMinutes)
-      : previousEnd + minGapMinutes;
+    // A recovery-sized gap travels with the session; only a hole collapses to
+    // the micro break. Collapsing every gap would delete earned recovery, and
+    // widening a short transition would push the rest of the day later.
+    const keepGap = originalGap != null && originalGap <= keepGapUpToMinutes
+      ? originalGap
+      : minGapMinutes;
+
+    // Task-level earliest-start windows are hard constraints.
+    const notBefore = session.blocks.reduce((latest, block) => {
+      const earliest = taskContext.get(block.taskId ?? '')?.earliestStartMinutes;
+      return Number.isFinite(earliest)
+        ? Math.max(latest, earliest - (block.startMinutes - session.startMinutes))
+        : latest;
+    }, -Infinity);
+
+    const earliestAllowed = Math.max(
+      notBefore,
+      isFirst
+        ? (allowFirstSession ? dayStart : session.startMinutes)
+        : previousEnd + keepGap
+    );
 
     if (earliestAllowed >= session.startMinutes) {
       previousEnd = session.endMinutes;
@@ -145,7 +178,7 @@ function compactDay({
     for (const window of windows) {
       if (bestShift) break;
 
-      const from = Math.max(window.startMinutes, earliestAllowed, dayStart);
+      const from = ceilToClockGrid(Math.max(window.startMinutes, earliestAllowed, dayStart), stepMinutes);
       const until = Math.min(window.endMinutes - span, session.startMinutes - 1);
 
       for (let start = from; start <= until; start += stepMinutes) {
@@ -154,7 +187,7 @@ function compactDay({
           from: block.id,
           to: repositionTaskBlock(block, block.dateKey, block.startMinutes - delta),
         }));
-        if (shifted.some(({ to }) => !canPlace(occupied, to, minGapMinutes))) continue;
+        if (shifted.some(({ to }) => !canPlace(occupied, to, Math.min(minGapMinutes, keepGap)))) continue;
 
         bestShift = shifted;
         bestStart = start;
@@ -207,12 +240,14 @@ export function passDayCompaction(timeline, taskContext, executionContext) {
       dateKey: day.dateKey,
       commitments,
       tasks,
-      dayStart: workingHours.startMinutes,
+      dayStart: schedulableDayStart(day.dateKey, executionContext, workingHours.startMinutes),
       dayEnd: workingHours.endMinutes,
       minGapMinutes: config.recovery.micro.minMinutes,
       sessionGapMinutes: gap,
-      stepMinutes: Math.max(5, config.fill.granularityMinutes),
+      stepMinutes: Math.max(CLOCK_GRANULARITY_MINUTES, config.fill.granularityMinutes),
       allowFirstSession: day.leadingIdleMinutes > config.day.maxIdleGapMinutes,
+      keepGapUpToMinutes: config.recovery.long.maxMinutes,
+      taskContext,
     });
 
     if (removed <= 0) continue;

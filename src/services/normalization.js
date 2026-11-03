@@ -5,6 +5,7 @@ import {
 } from './taskExecutionMetadata.js';
 import { normalizeDescription, normalizeSubtasks, serializeSubtasks } from './subtasks.js';
 import { normalizeUserPriority } from './priorityEngine.js';
+import { normalizeRigidityLevel } from '../execution/scheduling/conflictPolicy.js';
 
 export const TASK_STATUS = {
   PENDING: 'pending',
@@ -31,16 +32,16 @@ export const minutesToTimeString = (minutes = 0) => {
 };
 
 /** Display-only rounding — does not mutate stored schedule values. */
-export const roundMinutesForDisplay = (minutes = 0, step = 15) => {
+export const roundMinutesForDisplay = (minutes = 0, step = 1) => {
   const safe = clamp(Math.floor(minutes), 0, 24 * 60);
-  const rounded = Math.round(safe / step) * step;
+  const rounded = Math.round(safe / Math.max(1, step)) * Math.max(1, step);
   return clamp(rounded, 0, 24 * 60);
 };
 
-export const formatDisplayTime = (minutes = 0, step = 15) =>
+export const formatDisplayTime = (minutes = 0, step = 1) =>
   minutesToTimeString(roundMinutesForDisplay(minutes, step));
 
-export const formatDisplayTimeRange = (startMinutes, endMinutes, step = 15) => {
+export const formatDisplayTimeRange = (startMinutes, endMinutes, step = 1) => {
   const start = roundMinutesForDisplay(startMinutes, step);
   const end = Math.max(start, roundMinutesForDisplay(endMinutes, step));
   return `${formatDisplayTime(start, step)}–${formatDisplayTime(end, step)}`;
@@ -75,6 +76,8 @@ export const normalizeTaskFromDb = (task = {}) => {
     status,
     rawInput: task.rawInput ?? task.raw_input ?? null,
     completed: status === TASK_STATUS.COMPLETED,
+    deleted: task.deleted === true,
+    deletedAt: task.deletedAt ? String(task.deletedAt) : null,
     projectId: task.projectId || null,
     sortOrder: Number.isFinite(Number(task.sortOrder))
       ? Number(task.sortOrder)
@@ -90,6 +93,10 @@ export const normalizeTaskFromDb = (task = {}) => {
 };
 
 export const serializeTaskForDb = (task = {}, userId) => {
+  if (typeof userId !== 'string' || userId.trim().length === 0) {
+    throw new Error('Authenticated user id is required to save a task.');
+  }
+  const ownerId = userId.trim();
   const normalized = normalizeTaskFromDb(task);
   const isUserProvided = (
     task.durationSource === 'USER'
@@ -144,7 +151,7 @@ export const serializeTaskForDb = (task = {}, userId) => {
   });
 
   return {
-    userId: userId || task.userId || '',
+    userId: ownerId,
     title: normalized.title,
     priority: normalized.priority,
     difficulty: normalized.difficulty,
@@ -152,6 +159,8 @@ export const serializeTaskForDb = (task = {}, userId) => {
     status: normalized.status || TASK_STATUS.PENDING,
     rawInput: normalized.rawInput || null,
     completed: normalized.status === TASK_STATUS.COMPLETED,
+    deleted: normalized.deleted === true,
+    deletedAt: normalized.deleted ? (task.deletedAt || normalized.deletedAt || new Date().toISOString()) : null,
     updatedAt: new Date().toISOString(),
     createdAt: task.createdAt || new Date().toISOString(),
     projectId: task.projectId || null,
@@ -193,6 +202,6 @@ export const normalizeAnchor = (anchor = {}) => {
     startMinutes,
     endMinutes,
     durationMinutes: Number(anchor.durationMinutes ?? Math.max(0, endMinutes - startMinutes)),
-    rigidityLevel: anchor.rigidityLevel === 'hard' ? 'hard' : 'soft',
+    rigidityLevel: normalizeRigidityLevel(anchor.rigidityLevel),
   };
 };

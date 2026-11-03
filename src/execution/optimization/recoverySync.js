@@ -64,7 +64,8 @@ function classifyGap(gap, config) {
  * A recovery block is emitted only between two task blocks on the same day, which
  * is what stops a day from ending on a break that leads nowhere. Gaps already
  * explained by something else — a commitment, a reserved lunch — are left as they
- * are rather than being labelled twice.
+ * are rather than being labelled twice. Interior leftover time longer than a
+ * recovery band is labelled as free time so it is not an unexplained hole.
  *
  * @param {ExecutionBlock[]} blocks
  * @param {SchedulingConfig|Record<string, unknown>} [schedulingConfig]
@@ -109,7 +110,8 @@ export function syncRecoveryBlocks(blocks, schedulingConfig) {
       if (!classified) continue;
 
       const { kind, minutes } = classified;
-      const to = from + minutes;
+      const to = Math.min(from + minutes, next.startMinutes);
+      if (to - from < minEmittedMinutes) continue;
 
       const alreadyExplained = occupied.some(
         (b) => b.startMinutes < to && b.endMinutes > from
@@ -117,13 +119,18 @@ export function syncRecoveryBlocks(blocks, schedulingConfig) {
       if (alreadyExplained) continue;
 
       const isBreak = kind !== 'micro';
+      const title = kind === 'free'
+        ? (config.recovery.freeTimeTitle || 'Recovery / Free time')
+        : (isBreak ? 'Recovery' : undefined);
+
       recovery.push({
         id: `rec-${dateKey}-${from}-${kind}`,
         type: isBreak ? ExecutionBlockType.BREAK : ExecutionBlockType.BUFFER,
         dateKey,
         startMinutes: from,
         endMinutes: to,
-        ...(isBreak ? { title: 'Recovery', breakKind: kind === 'long' ? 'long' : 'short' } : {}),
+        ...(title ? { title } : {}),
+        ...(isBreak ? { breakKind: kind === 'long' || kind === 'free' ? 'long' : 'short' } : {}),
         isLocked: true,
         source: 'optimizer.recovery',
         followsBlockId: prev.id,

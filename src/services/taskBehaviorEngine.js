@@ -1,5 +1,6 @@
 import { addDays, format, isAfter, isBefore, parseISO, startOfDay } from 'date-fns';
 import { buildTaskStartMetadata } from './taskExecutionMetadata.js';
+import { currentAuthUid, readUserScopedItem, writeUserScopedItem } from './authSession';
 
 const DAY_NAME_TO_INDEX = {
   sunday: 0,
@@ -485,10 +486,10 @@ export const buildWeeklyAdjustment = ({ metrics } = {}) => {
 };
 
 export const loadWeeklyAdjustment = () => {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || !currentAuthUid()) return null;
 
   try {
-    const raw = window.localStorage.getItem('zen_weekly_adjustment');
+    const raw = readUserScopedItem('zen_weekly_adjustment');
     return raw ? JSON.parse(raw) : null;
   } catch (error) {
     return null;
@@ -496,20 +497,20 @@ export const loadWeeklyAdjustment = () => {
 };
 
 export const saveWeeklyAdjustment = (adjustment) => {
-  if (typeof window === 'undefined' || !adjustment) return;
+  if (typeof window === 'undefined' || !adjustment || !currentAuthUid()) return;
 
   try {
-    window.localStorage.setItem('zen_weekly_adjustment', JSON.stringify(adjustment));
+    writeUserScopedItem('zen_weekly_adjustment', JSON.stringify(adjustment));
   } catch (error) {
     // Ignore storage failures.
   }
 };
 
 export const saveActionCue = (cue) => {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !currentAuthUid()) return;
 
   try {
-    window.localStorage.setItem('zen_action_cue', JSON.stringify({
+    writeUserScopedItem('zen_action_cue', JSON.stringify({
       ...cue,
       updatedAt: new Date().toISOString(),
     }));
@@ -519,10 +520,10 @@ export const saveActionCue = (cue) => {
 };
 
 export const loadActionCue = () => {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || !currentAuthUid()) return null;
 
   try {
-    const raw = window.localStorage.getItem('zen_action_cue');
+    const raw = readUserScopedItem('zen_action_cue');
     return raw ? JSON.parse(raw) : null;
   } catch (error) {
     return null;

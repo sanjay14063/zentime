@@ -118,6 +118,20 @@ export const getDayAbbr = (dayNumber) => {
  * @param {Date} weekStart - Start of week to generate occurrences for (Monday)
  * @returns {Array} - Array of block occurrences for the week
  */
+const isSkippedOccurrence = (block, dateKey) => {
+  const skipped = block.skippedOccurrences ?? block.skippedDates ?? [];
+  return Array.isArray(skipped) && skipped.includes(dateKey);
+};
+
+const dateKeyFromWeekOffset = (weekStart, dayOffset) => {
+  const date = new Date(weekStart);
+  date.setDate(date.getDate() + dayOffset);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
 export const generateRecurringOccurrences = (block, weekStart) => {
   if (!block.recurrenceRule) {
     // For non-recurring blocks, check if they fall in this week
@@ -134,11 +148,15 @@ export const generateRecurringOccurrences = (block, weekStart) => {
     }
     
     if (dayOffset >= 0 && dayOffset < 7) {
+      const dateKey = dateKeyFromWeekOffset(weekStart, dayOffset);
+      if (isSkippedOccurrence(block, dateKey)) return [];
+
       const date = new Date(weekStart);
       date.setDate(date.getDate() + dayOffset);
       return [{
         ...block,
         day: date.getDay(), // Actual day of week (0-6)
+        dateKey,
       }];
     }
     return [];
@@ -152,6 +170,7 @@ export const generateRecurringOccurrences = (block, weekStart) => {
     const date = new Date(weekStart);
     date.setDate(date.getDate() + dayOffset);
     const dayOfWeek = date.getDay(); // 0=Sunday, 1=Monday, ..., 6=Saturday
+    const dateKey = dateKeyFromWeekOffset(weekStart, dayOffset);
 
     let shouldInclude = false;
 
@@ -165,11 +184,14 @@ export const generateRecurringOccurrences = (block, weekStart) => {
       shouldInclude = false;
     }
 
-    if (shouldInclude) {
+    if (shouldInclude && !isSkippedOccurrence(block, dateKey)) {
+      const override = block.occurrenceOverrides?.[dateKey];
       occurrences.push({
         ...block,
+        ...(override ?? {}),
         id: `${block.id}_${dayOffset}`, // Unique ID for occurrence
         day: dayOfWeek, // 0-6 format
+        dateKey,
         isOccurrence: true,
         parentBlockId: block.id,
       });
@@ -177,6 +199,29 @@ export const generateRecurringOccurrences = (block, weekStart) => {
   }
 
   return occurrences;
+};
+
+const IMMUTABLE_BLOCK_FIELDS = new Set(['id', 'userId', 'createdAt']);
+
+/**
+ * Fields for updating an existing timetable block.
+ *
+ * `isRecurring` mirrors `recurrenceRule`, so it only changes when the update
+ * carries `recurrenceRule` (including an explicit `null` to stop repeating).
+ * Moves and resizes leave both untouched. `createdAt` is never rewritten.
+ *
+ * @param {Record<string, unknown>} updates
+ * @param {Date} [now]
+ */
+export const buildTimetableBlockUpdate = (updates = {}, now = new Date()) => {
+  const next = Object.fromEntries(
+    Object.entries(updates).filter(([key]) => !IMMUTABLE_BLOCK_FIELDS.has(key)),
+  );
+  next.updatedAt = now.toISOString();
+  if (Object.prototype.hasOwnProperty.call(updates, 'recurrenceRule')) {
+    next.isRecurring = Boolean(updates.recurrenceRule);
+  }
+  return next;
 };
 
 /**
@@ -276,3 +321,39 @@ export const calculateBlockLayout = (blocks) => {
     ...(layoutMap.get(getKey(block)) || { column: 0, totalColumns: 1 }),
   }));
 };
+
+const EXTERNAL_CALENDAR_SOURCE_TYPES = new Set([
+  'calendar',
+  'google_calendar',
+  'microsoft_calendar',
+  'outlook',
+]);
+
+/**
+ * Overlay live Firestore commitment fields onto a scheduled occurrence without
+ * replacing engine-computed times. Spreading the whole user document would
+ * clobber occurrence overrides with the template start/end.
+ *
+ * @param {Record<string, unknown>} block
+ * @param {Record<string, unknown>|null|undefined} userBlock
+ * @returns {Record<string, unknown>}
+ */
+export function overlayUserBlockOnScheduledBlock(block, userBlock) {
+  if (!userBlock) return block;
+  if (EXTERNAL_CALENDAR_SOURCE_TYPES.has(String(block.sourceType ?? ''))) {
+    return block;
+  }
+  return {
+    ...block,
+    name: userBlock.name ?? userBlock.title ?? block.name,
+    title: userBlock.title ?? userBlock.name ?? block.title,
+    category: userBlock.category ?? block.category,
+    rigidityLevel: userBlock.rigidityLevel ?? block.rigidityLevel,
+    occurrenceOverrides: userBlock.occurrenceOverrides ?? block.occurrenceOverrides,
+    skippedOccurrences: userBlock.skippedOccurrences ?? block.skippedOccurrences,
+    skippedDates: userBlock.skippedDates ?? block.skippedDates,
+    readOnly: false,
+    parentBlockId: userBlock.id,
+    isUserTimetableEvent: true,
+  };
+}

@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { playSound, SOUND_EVENTS } from '../services/soundEngine';
+import { toastMotion } from '../ui/motionPresets';
 
 const ToastContext = createContext(null);
 
@@ -47,10 +48,9 @@ export const ToastProvider = ({ children }) => {
           {toasts.map((toast) => (
             <motion.div
               key={toast.id}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
+              {...toastMotion}
               className={`zen-toast zen-toast--${toast.type}`}
+              layout
             >
               <span>{toast.message}</span>
               {toast.action && (

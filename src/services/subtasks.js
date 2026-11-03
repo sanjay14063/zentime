@@ -38,8 +38,10 @@ export function normalizeSubtasks(raw) {
   return raw
     .map((item, index) => {
       if (!item || typeof item !== 'object') return null;
-      const title = String(item.title ?? item.text ?? '').trim();
-      if (!title) return null;
+      const rawTitle = item.title ?? item.text ?? '';
+      const title = String(rawTitle);
+      const id = String(item.id || '');
+      if (!id && !title.trim()) return null;
 
       const estimated = Number(item.estimatedDuration ?? item.estimated_duration);
       return {
@@ -65,7 +67,7 @@ export function normalizeSubtasks(raw) {
 export function createSubtask(title, options = {}) {
   return {
     id: createSubtaskId(),
-    title: String(title).trim(),
+    title: String(title ?? ''),
     completed: false,
     order: Number.isFinite(Number(options.order)) ? Number(options.order) : 0,
     estimatedDuration: Number.isFinite(Number(options.estimatedDuration)) && options.estimatedDuration > 0
@@ -132,7 +134,7 @@ export function updateSubtask(subtasks, subtaskId, patch = {}) {
   return normalizeSubtasks(subtasks).map((s) => {
     if (s.id !== subtaskId) return s;
     const next = { ...s, ...patch };
-    if (patch.title !== undefined) next.title = String(patch.title).trim();
+    if (patch.title !== undefined) next.title = String(patch.title);
     if (patch.estimatedDuration !== undefined) {
       const est = Number(patch.estimatedDuration);
       next.estimatedDuration = Number.isFinite(est) && est > 0 ? est : null;
@@ -180,8 +182,8 @@ export function reorderSubtasks(subtasks, orderedIds) {
 export function serializeSubtasks(subtasks) {
   return normalizeSubtasks(subtasks).map((s) => ({
     id: s.id,
-    title: s.title,
-    completed: s.completed,
+    title: String(s.title ?? ''),
+    completed: Boolean(s.completed),
     order: s.order,
     ...(s.estimatedDuration != null ? { estimatedDuration: s.estimatedDuration } : {}),
     ...(s.createdAt ? { createdAt: s.createdAt } : {}),

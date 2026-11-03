@@ -1,11 +1,34 @@
 /** @typedef {{ dateKey: string, startMinutes: number, endMinutes: number, qualityScore?: number }} FreeWindow */
 
+/** Canonical clock grid for scheduled task/session starts. */
+export const CLOCK_GRANULARITY_MINUTES = 5;
+
+/**
+ * @param {number} minutes
+ * @param {number} [step=CLOCK_GRANULARITY_MINUTES]
+ * @returns {number}
+ */
+export function ceilToClockGrid(minutes, step = CLOCK_GRANULARITY_MINUTES) {
+  const grid = Math.max(1, step);
+  return Math.ceil(Number(minutes) / grid) * grid;
+}
+
+/**
+ * @param {number} minutes
+ * @param {number} [step=CLOCK_GRANULARITY_MINUTES]
+ * @returns {boolean}
+ */
+export function isClockAligned(minutes, step = CLOCK_GRANULARITY_MINUTES) {
+  const grid = Math.max(1, step);
+  return Number(minutes) % grid === 0;
+}
+
 /**
  * @param {number} minutes
  * @returns {number}
  */
 export function ceilToQuarterHour(minutes) {
-  return Math.ceil(minutes / 15) * 15;
+  return ceilToClockGrid(minutes, 15);
 }
 
 /**

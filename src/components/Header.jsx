@@ -2,10 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTheme } from '../ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
-import { HiCog, HiLockClosed, HiLogout, HiMoon, HiSearch, HiSun, HiUser } from 'react-icons/hi';
+import { HiCog, HiExclamation, HiLightBulb, HiLockClosed, HiLogout, HiMoon, HiSearch, HiSun, HiUser } from 'react-icons/hi';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAppState } from '../state/appState';
+import { popoverMotion } from '../ui/motionPresets';
+import { useScheduleConflicts } from '../contexts/ScheduleConflictContext';
 import ConfirmPopover from './ConfirmPopover';
+import StreakFlameButton from './StreakFlameButton';
 import '../Header.css';
 
 const Header = () => {
@@ -18,6 +21,7 @@ const Header = () => {
   const logoutBtnRef = useRef(null);
   const profileMenuRef = useRef(null);
   const { state } = useAppState();
+  const { attentionLabel, unresolvedCount, resolveNow } = useScheduleConflicts();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
@@ -70,12 +74,7 @@ const Header = () => {
   }
 
   return (
-    <motion.header
-      initial={{ y: -8, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      transition={{ duration: 0.25 }}
-      className="app-header"
-    >
+    <header className="app-header">
       <div className="app-header__left">
         {actionCue?.label && (
           <div
@@ -93,14 +92,26 @@ const Header = () => {
           type="search"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search tasks, projects, timetable…"
+          placeholder="Search…"
           aria-label="Global search"
-          className="input input-search"
-          style={{ paddingLeft: 36 }}
+          className="input input-search app-header__search-input"
         />
       </form>
 
       <div className="app-header__actions">
+        {unresolvedCount > 0 && attentionLabel && (
+          <button
+            type="button"
+            className="btn btn-sm app-header__conflicts"
+            onClick={resolveNow}
+            aria-label={attentionLabel}
+            title={attentionLabel}
+          >
+            <HiExclamation className="icon icon-sm" aria-hidden="true" />
+            <span className="app-header__conflicts-text">{attentionLabel}</span>
+          </button>
+        )}
+        <StreakFlameButton />
         <button
           onClick={toggleDarkMode}
           className="btn btn-icon"
@@ -140,11 +151,10 @@ const Header = () => {
           <AnimatePresence>
             {profileMenuOpen && (
               <motion.div
-                initial={{ opacity: 0, y: -4, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                transition={{ duration: 0.18, ease: [0.25, 0.1, 0.25, 1] }}
+                {...popoverMotion}
                 className="app-header__menu"
+                role="menu"
+                aria-label="Account menu"
               >
                 <div className="app-header__menu-profile">
                   {user?.photoURL && !avatarError ? (
@@ -176,6 +186,7 @@ const Header = () => {
                   { label: 'Profile', icon: HiUser, path: '/settings?tab=profile' },
                   { label: 'Security', icon: HiLockClosed, path: '/settings?tab=security' },
                   { label: 'Settings', icon: HiCog, path: '/settings' },
+                  { label: 'Learn ZenTime', icon: HiLightBulb, path: '/settings/help' },
                 ].map((item) => {
                   const Icon = item.icon;
                   return (
@@ -230,7 +241,7 @@ const Header = () => {
           />
         </div>
       </div>
-    </motion.header>
+    </header>
   );
 };
 

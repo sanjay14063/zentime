@@ -46,7 +46,7 @@ describe('recovery in the legacy UI shape', () => {
         expect(block.name).toBeTruthy();
         // Anything the UI treats as startable work keys off this type.
         expect(block.type).toBe('recovery');
-        expect(['recovery', 'lunch']).toContain(block.sourceType);
+        expect(['recovery', 'lunch', 'free']).toContain(block.sourceType);
       }
 
       expect(day.generatedBlocks.every((b) => b.type === 'scheduled')).toBe(true);

@@ -1,18 +1,285 @@
-rules_version='2'
+rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model (client-owned top-level collections)
+    // ===============================================================
+    //
+    // All user data is stored in top-level collections with a userId field
+    // (or a document ID equal to auth.uid). There is no shared/public data.
+    // Nested maps (timetable, weeklyPlan, diagnostics) are treated as opaque
+    // owner-writable payloads to avoid breaking existing clients.
+    //
+    // Collection: tasks — auto-id
+    //   userId (string, required, immutable)
+    //
+    // Collection: projects — auto-id
+    //   userId (string, required, immutable)
+    //
+    // Collection: pomodoro_sessions — auto-id
+    //   userId (string, required, immutable)
+    //
+    // Collection: recurring_anchors — auto-id
+    //   userId (string, required, immutable)
+    //
+    // Collection: one_off_events — auto-id
+    //   userId (string, required, immutable)
+    //
+    // Collection: timetable_blocks — auto-id
+    //   userId (string, required, immutable)
+    //
+    // Collection: google_calendar_events — client-generated id
+    //   userId (string, required, immutable)
+    //
+    // Collection: microsoft_calendar_events — client-generated id
+    //   userId (string, required, immutable)
+    //
+    // Collection: energy_checkins — auto-id
+    //   userId (string, required, immutable)
+    //
+    // Collection: energy_patterns — auto-id
+    //   userId (string, required, immutable)
+    //
+    // Collection: weekly_reviews — auto-id
+    //   userId (string, required, immutable)
+    //
+    // Collection: daily_plans — document id `{uid}_{yyyy-MM-dd}`
+    //   userId (string, required, immutable)
+    //
+    // Collection: calendar_connections — document id `{uid}`
+    //   userId (string, required, immutable)
+    //
+    // Collection: microsoft_calendar_connections — document id `{uid}`
+    //   userId (string, required, immutable)
+    //
+    // Collection: user_preferences — document id `{uid}`
+    //   userId (string, required on new writes; legacy docs without it can be
+    //   updated only to set userId == request.auth.uid)
+    //
+    // Collection: energy_profiles — document id `{uid}_...`
+    //   userId (string, required, immutable)
+    //
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isSelf(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasOwnerId() {
+      return request.resource.data.keys().hasAll(['userId'])
+        && request.resource.data.userId is string
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.userId.size() > 0;
+    }
+
+    function isValidOwnerCreate() {
+      return isAuthenticated() && hasOwnerId();
+    }
+
+    function isOwnerResource() {
+      return isAuthenticated()
+        && resource.data.keys().hasAll(['userId'])
+        && resource.data.userId == request.auth.uid;
+    }
+
+    function ownerIdUnchanged() {
+      return request.resource.data.userId == resource.data.userId;
+    }
+
+    function isValidOwnerUpdate() {
+      return isOwnerResource() && hasOwnerId() && ownerIdUnchanged();
+    }
+
+    function isValidOwnerDelete() {
+      return isOwnerResource();
+    }
+
+    function hasNoClientSecrets() {
+      return !request.resource.data.keys().hasAny([
+        'accessToken',
+        'access_token',
+        'refreshToken',
+        'refresh_token',
+        'idToken',
+        'id_token',
+        'oauthToken',
+        'oauth_token',
+        'oauthAccessToken',
+        'oauth_access_token',
+        'oauthRefreshToken',
+        'oauth_refresh_token',
+        'clientSecret',
+        'client_secret',
+        'privateKey',
+        'private_key',
+      ]);
+    }
+
+    function isUidKeyedOwnerUpdate(userId) {
+      return isSelf(userId)
+        && hasOwnerId()
+        && request.resource.data.userId == userId
+        && (
+          !resource.data.keys().hasAny(['userId'])
+          || (
+            resource.data.userId == request.auth.uid
+            && request.resource.data.userId == resource.data.userId
+          )
+        );
+    }
+
+    function pathStartsWithUid(docId) {
+      return isAuthenticated()
+        && docId.size() > request.auth.uid.size()
+        && docId[0:request.auth.uid.size()] == request.auth.uid
+        && docId[request.auth.uid.size()] == '_';
+    }
+
+    match /tasks/{taskId} {
+      allow read: if isOwnerResource();
+      allow create: if isValidOwnerCreate();
+      allow update: if isValidOwnerUpdate();
+      allow delete: if isValidOwnerDelete();
+    }
+
+    match /projects/{projectId} {
+      allow read: if isOwnerResource();
+      allow create: if isValidOwnerCreate();
+      allow update: if isValidOwnerUpdate();
+      allow delete: if isValidOwnerDelete();
+    }
+
+    match /pomodoro_sessions/{sessionId} {
+      allow read: if isOwnerResource();
+      allow create: if isValidOwnerCreate();
+      allow update: if isValidOwnerUpdate();
+      allow delete: if isValidOwnerDelete();
+    }
+
+    match /recurring_anchors/{anchorId} {
+      allow read: if isOwnerResource();
+      allow create: if isValidOwnerCreate();
+      allow update: if isValidOwnerUpdate();
+      allow delete: if isValidOwnerDelete();
+    }
+
+    match /one_off_events/{eventId} {
+      allow read: if isOwnerResource();
+      allow create: if isValidOwnerCreate();
+      allow update: if isValidOwnerUpdate();
+      allow delete: if isValidOwnerDelete();
+    }
+
+    match /timetable_blocks/{blockId} {
+      allow read: if isOwnerResource();
+      allow create: if isValidOwnerCreate();
+      allow update: if isValidOwnerUpdate();
+      allow delete: if isValidOwnerDelete();
+    }
+
+    match /google_calendar_events/{eventId} {
+      allow read: if isOwnerResource();
+      allow create: if isValidOwnerCreate();
+      allow update: if isValidOwnerUpdate();
+      allow delete: if isValidOwnerDelete();
+    }
+
+    match /microsoft_calendar_events/{eventId} {
+      allow read: if isOwnerResource();
+      allow create: if isValidOwnerCreate() && hasNoClientSecrets();
+      allow update: if isValidOwnerUpdate() && hasNoClientSecrets();
+      allow delete: if isValidOwnerDelete();
+    }
+
+    match /energy_checkins/{checkInId} {
+      allow read: if isOwnerResource();
+      allow create: if isValidOwnerCreate();
+      allow update: if isValidOwnerUpdate();
+      allow delete: if isValidOwnerDelete();
+    }
+
+    match /energy_patterns/{patternId} {
+      allow read: if isOwnerResource();
+      allow create: if isValidOwnerCreate();
+      allow update: if isValidOwnerUpdate();
+      allow delete: if isValidOwnerDelete();
+    }
+
+    match /weekly_reviews/{reviewId} {
+      allow read: if isOwnerResource();
+      allow create: if isValidOwnerCreate();
+      allow update: if isValidOwnerUpdate();
+      allow delete: if isValidOwnerDelete();
+    }
+
+    match /energy_profiles/{profileId} {
+      allow read: if pathStartsWithUid(profileId)
+        && (
+          !exists(/databases/$(database)/documents/energy_profiles/$(profileId))
+          || isOwnerResource()
+        );
+      allow create: if isValidOwnerCreate() && pathStartsWithUid(profileId);
+      allow update: if isValidOwnerUpdate() && pathStartsWithUid(profileId);
+      allow delete: if isValidOwnerDelete() && pathStartsWithUid(profileId);
+    }
+
+    match /daily_plans/{planId} {
+      allow read: if pathStartsWithUid(planId);
+      allow create: if isValidOwnerCreate() && pathStartsWithUid(planId);
+      allow update: if isValidOwnerUpdate() && pathStartsWithUid(planId);
+      allow delete: if isValidOwnerDelete() && pathStartsWithUid(planId);
+    }
+
+    match /calendar_connections/{userId} {
+      allow read: if isSelf(userId);
+      allow create: if isSelf(userId)
+        && hasOwnerId()
+        && request.resource.data.userId == userId
+        && hasNoClientSecrets();
+      allow update: if isUidKeyedOwnerUpdate(userId) && hasNoClientSecrets();
+      allow delete: if isSelf(userId)
+        && (
+          !resource.data.keys().hasAny(['userId'])
+          || resource.data.userId == request.auth.uid
+        );
+    }
+
+    match /microsoft_calendar_connections/{userId} {
+      allow read: if isSelf(userId);
+      allow create: if isSelf(userId)
+        && hasOwnerId()
+        && request.resource.data.userId == userId
+        && hasNoClientSecrets();
+      allow update: if isUidKeyedOwnerUpdate(userId) && hasNoClientSecrets();
+      allow delete: if isSelf(userId)
+        && (
+          !resource.data.keys().hasAny(['userId'])
+          || resource.data.userId == request.auth.uid
+        );
+    }
+
+    match /user_preferences/{userId} {
+      allow read: if isSelf(userId);
+      allow create: if isSelf(userId)
+        && hasOwnerId()
+        && request.resource.data.userId == userId;
+      allow update: if isUidKeyedOwnerUpdate(userId);
+      allow delete: if isSelf(userId)
+        && (
+          !resource.data.keys().hasAny(['userId'])
+          || resource.data.userId == request.auth.uid
+        );
+    }
+
     match /{document=**} {
-      // This rule allows anyone with your database reference to view, edit,
-      // and delete all data in your database. It is useful for getting
-      // started, but it is configured to expire after 30 days because it
-      // leaves your app open to attackers. At that time, all client
-      // requests to your database will be denied.
-      //
-      // Make sure to write security rules for your app before that time, or
-      // else all client requests to your database will be denied until you
-      // update your rules.
-      allow read, write: if request.time < timestamp.date(2026, 4, 28);
+      allow read, write: if false;
     }
   }
 }

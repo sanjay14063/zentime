@@ -1,7 +1,8 @@
 import React from 'react';
 import { NavLink, Outlet, useLocation, useSearchParams, useNavigate } from 'react-router-dom';
 import { useTheme } from '../ThemeContext';
-import { getSettingsNav, isShortcutsRoute } from '../settings/settingsNav';
+import { getSettingsNav, isSettingsSubRoute } from '../settings/settingsNav';
+import './SettingsLayout.css';
 
 const SettingsLayout = () => {
   const { isDarkMode } = useTheme();
@@ -9,7 +10,7 @@ const SettingsLayout = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const nav = getSettingsNav(isDarkMode);
-  const onShortcuts = isShortcutsRoute(location.pathname);
+  const onSubRoute = isSettingsSubRoute(location.pathname);
   const activeTab = searchParams.get('tab') || 'profile';
 
   const setTab = (tabId) => {
@@ -17,20 +18,9 @@ const SettingsLayout = () => {
   };
 
   return (
-    <div
-      className="settings-layout"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        minHeight: 0,
-        backgroundColor: 'var(--bg-color)',
-        padding: 'var(--spacing-4)',
-        overflow: 'hidden',
-      }}
-    >
-      <header className="settings-layout__header page-header" style={{ flexShrink: 0, marginBottom: 'var(--spacing-4)', paddingBottom: 0, borderBottom: 'none' }}>
-        <h1 className="page-header__title" style={{ fontSize: 'var(--font-size-xl)', marginBottom: 'var(--spacing-1)' }}>
+    <div className="settings-layout">
+      <header className="settings-layout__header page-header page-header--sticky">
+        <h1 className="page-header__title">
           Settings
         </h1>
         <p className="page-header__subtitle">
@@ -38,24 +28,14 @@ const SettingsLayout = () => {
         </p>
       </header>
 
-      <div style={{ display: 'flex', gap: 'var(--spacing-4)', flex: 1, minHeight: 0 }}>
+      <div className="settings-layout__body">
         <nav
           aria-label="Settings sections"
           className="settings-layout__nav"
-          style={{
-            width: '168px',
-            minWidth: '168px',
-            flexShrink: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 2,
-            borderRight: '1px solid var(--border-color)',
-            paddingRight: 'var(--spacing-3)',
-          }}
         >
           {nav.map((item) => {
             const Icon = item.icon;
-            if (item.path === '/settings/shortcuts') {
+            if (item.path !== '/settings') {
               return (
                 <NavLink
                   key={item.id}
@@ -69,7 +49,7 @@ const SettingsLayout = () => {
                 </NavLink>
               );
             }
-            const isActive = !onShortcuts && activeTab === item.id;
+            const isActive = !onSubRoute && activeTab === item.id;
             return (
               <button
                 key={item.id}
@@ -84,7 +64,7 @@ const SettingsLayout = () => {
           })}
         </nav>
 
-        <div className="settings-layout__panel" style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto' }}>
+        <div className="settings-layout__panel">
           <Outlet context={{ activeTab, setTab }} />
         </div>
       </div>

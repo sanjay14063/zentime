@@ -103,6 +103,8 @@ describe('unused window regression', () => {
       googleCalendarEvents: [{
         id: 'standup',
         title: 'Standup block',
+        start: `${PLAN_DAY}T08:00:00.000Z`,
+        end: `${PLAN_DAY}T10:00:00.000Z`,
         eventDate: PLAN_DAY,
         startMinutes: 8 * 60,
         endMinutes: 10 * 60,

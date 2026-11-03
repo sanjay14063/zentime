@@ -1,5 +1,7 @@
 import { expandDaysOfWeek, timeStringToMinutes } from './helpers.js';
 import { addDaysToDateKey, toLocalDateKey } from '../../utils/dates.js';
+import { CONFLICT_POLICY, resolveConflictPolicy } from '../../scheduling/conflictPolicy.js';
+import { getAuthoritativeCalendarTimes } from '../../../services/calendarAuthority.js';
 
 /**
  * @typedef {import('../../models/Commitment.ts').Commitment} Commitment
@@ -93,7 +95,8 @@ export function normalizeCommitmentOccurrence(raw, dateKey) {
   if (endMinutes === startMinutes) return [];
 
   const id = String(raw.id ?? `${raw.title}-${dateKey}-${startMinutes}`);
-  const rigidity = raw.rigidityLevel ?? raw.isHard;
+  const conflictPolicy = resolveConflictPolicy(raw);
+  const isProtected = String(raw.type ?? raw.category ?? '').toLowerCase() === 'sleep';
 
   /** @type {Commitment} */
   const base = {
@@ -102,7 +105,8 @@ export function normalizeCommitmentOccurrence(raw, dateKey) {
     dateKey,
     startMinutes,
     endMinutes,
-    isHard: rigidity === 'hard' || rigidity === true || raw.sourceType === 'google_calendar',
+    conflictPolicy,
+    isHard: isProtected || conflictPolicy === CONFLICT_POLICY.FIXED,
     category: raw.category ? String(raw.category) : raw.type ? String(raw.type) : undefined,
     recurrence: raw.recurrence ? String(raw.recurrence) : undefined,
     description: raw.description ? String(raw.description) : undefined,
@@ -113,26 +117,70 @@ export function normalizeCommitmentOccurrence(raw, dateKey) {
 }
 
 /**
+ * One-off events are stored as ISO `start` / `end` instants. Derive local
+ * clock minutes from them when no explicit minutes or clock times exist; an end
+ * on a later day becomes minutes past midnight so it splits per day.
+ *
+ * @param {Record<string, unknown>} event
+ * @param {string} dateKey Local date of `start`
+ */
+export function withOneOffClockMinutes(event, dateKey) {
+  if (event.startMinutes != null || event.startTime != null) return event;
+  const start = new Date(String(event.start));
+  const end = new Date(String(event.end ?? ''));
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return event;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const startOfDay = new Date(y, m - 1, d);
+  const endDayOffset = Math.round(
+    (new Date(end.getFullYear(), end.getMonth(), end.getDate()) - startOfDay) / (MINUTES_PER_DAY * 60_000),
+  );
+  return {
+    ...event,
+    startMinutes: (start.getHours() * 60) + start.getMinutes(),
+    endMinutes: (endDayOffset * MINUTES_PER_DAY) + (end.getHours() * 60) + end.getMinutes(),
+  };
+}
+
+/**
  * @param {Record<string, unknown>} event
  * @returns {Commitment[]}
  */
 export function normalizeGoogleCalendarEvent(event) {
-  if (!event.start || !event.end) return [];
+  return normalizeExternalCalendarEvent(event, 'google_calendar', '#34a853');
+}
 
-  const start = new Date(String(event.start));
-  const end = new Date(String(event.end));
+/**
+ * @param {Record<string, unknown>} event
+ * @returns {Commitment[]}
+ */
+export function normalizeMicrosoftCalendarEvent(event) {
+  return normalizeExternalCalendarEvent(event, 'microsoft_calendar', '#0078d4');
+}
+
+/**
+ * @param {Record<string, unknown>} event
+ * @param {'google_calendar'|'microsoft_calendar'} sourceType
+ * @param {string} defaultColor
+ * @returns {Commitment[]}
+ */
+function normalizeExternalCalendarEvent(event, sourceType, defaultColor) {
+  const authoritative = getAuthoritativeCalendarTimes(event);
+  if (!authoritative.start || !authoritative.end) return [];
+
+  const start = new Date(String(authoritative.start));
+  const end = new Date(String(authoritative.end));
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return [];
 
-  const dateKey = event.eventDate
-    ? String(event.eventDate)
+  const dateKey = authoritative.eventDate
+    ? String(authoritative.eventDate)
     : toLocalDateKey(start);
 
-  const startMinutes = Number.isFinite(Number(event.startMinutes))
-    ? Number(event.startMinutes)
+  const startMinutes = Number.isFinite(Number(authoritative.startMinutes))
+    ? Number(authoritative.startMinutes)
     : (start.getHours() * 60) + start.getMinutes();
 
-  const rawEndMinutes = Number.isFinite(Number(event.endMinutes))
-    ? Number(event.endMinutes)
+  const rawEndMinutes = Number.isFinite(Number(authoritative.endMinutes))
+    ? Number(authoritative.endMinutes)
     : (end.getHours() * 60) + end.getMinutes();
 
   // Prefer the real timestamp span so multi-day events keep their full length;
@@ -146,17 +194,26 @@ export function normalizeGoogleCalendarEvent(event) {
 
   if (endMinutes <= startMinutes) return [];
 
+  const externalId = String(event.externalEventId ?? event.microsoftEventId ?? event.googleEventId ?? event.id ?? '');
+
   /** @type {Commitment} */
   const base = {
-    id: String(event.externalEventId ?? event.id ?? `gcal-${dateKey}-${startMinutes}`),
-    title: String(event.title ?? event.summary ?? 'Calendar event'),
+    id: externalId || `${sourceType}-${dateKey}-${startMinutes}`,
+    title: String(event.title ?? event.summary ?? event.subject ?? 'Calendar event'),
     dateKey,
     startMinutes,
     endMinutes,
     isHard: true,
+    conflictPolicy: CONFLICT_POLICY.FIXED,
+    sourceType,
+    calendarId: event.calendarId ? String(event.calendarId) : undefined,
+    googleEventId: sourceType === 'google_calendar' ? externalId : undefined,
+    microsoftEventId: sourceType === 'microsoft_calendar' ? externalId : undefined,
+    htmlLink: event.htmlLink ? String(event.htmlLink) : undefined,
+    syncedAt: event.syncedAt ? String(event.syncedAt) : undefined,
     category: 'calendar',
     description: event.description ? String(event.description) : undefined,
-    color: event.color ? String(event.color) : '#34a853',
+    color: event.color ? String(event.color) : defaultColor,
   };
 
   return toCommitmentSegments(base, splitAcrossMidnight(dateKey, startMinutes, endMinutes));
@@ -191,6 +248,7 @@ function timetableBlockDaysOfWeek(block) {
  * @param {unknown[]} [sources.oneOffEvents]
  * @param {unknown[]} [sources.timetableBlocks]
  * @param {unknown[]} [sources.googleCalendarEvents]
+ * @param {unknown[]} [sources.microsoftCalendarEvents]
  * @param {unknown[]} [sources.commitments]
  * @param {string} planFromDate
  * @param {number} horizonDays
@@ -219,27 +277,53 @@ export function normalizeAllCommitments(sources, planFromDate, horizonDays = 7) 
     push(normalizeGoogleCalendarEvent(/** @type {Record<string, unknown>} */ (raw)));
   }
 
+  for (const raw of sources.microsoftCalendarEvents ?? []) {
+    push(normalizeMicrosoftCalendarEvent(/** @type {Record<string, unknown>} */ (raw)));
+  }
+
   for (const raw of sources.oneOffEvents ?? []) {
     const event = /** @type {Record<string, unknown>} */ (raw);
     if (!event.start) continue;
     const dateKey = toLocalDateKey(event.start);
-    push(normalizeCommitmentOccurrence(event, dateKey));
+    push(normalizeCommitmentOccurrence(withOneOffClockMinutes(event, dateKey), dateKey));
   }
 
   for (const raw of sources.recurringAnchors ?? []) {
     const anchor = /** @type {Record<string, unknown>} */ (raw);
     const days = Array.isArray(anchor.daysOfWeek) ? anchor.daysOfWeek.map(Number) : [];
+    const skippedDates = Array.isArray(anchor.skippedDates) ? anchor.skippedDates : [];
+    const overrides = /** @type {Record<string, Record<string, unknown>>} */ (
+      anchor.occurrenceOverrides ?? {}
+    );
+
     for (const dateKey of expandDaysOfWeek(days, lookbackFrom, horizonDays + 1)) {
-      push(normalizeCommitmentOccurrence(anchor, dateKey));
+      if (skippedDates.includes(dateKey)) continue;
+      const override = overrides[dateKey];
+      push(normalizeCommitmentOccurrence(
+        override ? { ...anchor, ...override } : anchor,
+        dateKey,
+      ));
     }
   }
 
   for (const raw of sources.timetableBlocks ?? []) {
     const block = /** @type {Record<string, unknown>} */ (raw);
     const explicitDateKey = block.dateKey ?? block.eventDate;
+    const skippedDates = Array.isArray(block.skippedOccurrences)
+      ? block.skippedOccurrences
+      : [];
+    const overrides = /** @type {Record<string, Record<string, unknown>>} */ (
+      block.occurrenceOverrides ?? {}
+    );
 
     if (explicitDateKey) {
-      push(normalizeCommitmentOccurrence(block, String(explicitDateKey)));
+      if (!skippedDates.includes(String(explicitDateKey))) {
+        const override = overrides[String(explicitDateKey)];
+        push(normalizeCommitmentOccurrence(
+          override ? { ...block, ...override } : block,
+          String(explicitDateKey),
+        ));
+      }
       continue;
     }
 
@@ -248,7 +332,12 @@ export function normalizeAllCommitments(sources, planFromDate, horizonDays = 7) 
       lookbackFrom,
       horizonDays + 1
     )) {
-      push(normalizeCommitmentOccurrence(block, dateKey));
+      if (skippedDates.includes(dateKey)) continue;
+      const override = overrides[dateKey];
+      push(normalizeCommitmentOccurrence(
+        override ? { ...block, ...override } : block,
+        dateKey,
+      ));
     }
   }
 

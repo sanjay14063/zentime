@@ -47,8 +47,8 @@
   position: relative;
   width: 100%;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
-  background-color: var(--bg-color);
+  border-radius: var(--radius-pane);
+  background-color: var(--panel);
   overflow: visible;
 }
 
@@ -299,7 +299,7 @@
 }
 
 .calendar-grid__resize-handle:hover {
-  background-color: rgba(124, 58, 237, 0.18);
+  background-color: var(--primary-tint);
 }
 
 .calendar-grid__resize-handle--top { top: 0; }
@@ -375,5 +375,58 @@
 
   .calendar-grid__block-label {
     display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  /* Panable week — keep readable columns instead of crushing seven days */
+  .calendar-grid-shell,
+  .calendar-grid-shell--scroll,
+  .calendar-grid-shell--fit {
+    overflow-x: auto;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+
+  .calendar-grid-shell--fit .calendar-grid-shell__body {
+    min-height: 360px;
+  }
+
+  .calendar-grid {
+    min-width: 640px;
+  }
+
+  .calendar-grid__times {
+    width: 40px;
+  }
+
+  .calendar-grid__days {
+    left: 40px;
+  }
+
+  .calendar-grid__time-label {
+    padding-left: 4px;
+    font-size: 10px;
+  }
+
+  .calendar-grid__day-header {
+    padding: 4px 2px;
+  }
+
+  .calendar-grid__day-name {
+    font-size: 10px;
+  }
+
+  .calendar-grid__block {
+    padding-inline: 3px;
+  }
+
+  .calendar-grid__block-time {
+    display: none;
+  }
+
+  .calendar-grid__resize-handle {
+    height: 10px;
   }
 }

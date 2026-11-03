@@ -99,15 +99,34 @@ describe('syncRecoveryBlocks', () => {
     expect(gapOf(40).recoveryKind).toBe('long');
   });
 
-  it('leaves a gap far longer than any recovery band as free time', () => {
+  it('labels a gap far longer than any recovery band as free time', () => {
     const blocks = [
       task({ startMinutes: 480, endMinutes: 570 }),
       task({ startMinutes: 900, endMinutes: 960 }),
     ];
 
     const synced = syncRecoveryBlocks(blocks);
+    const free = synced.find((b) => b.recoveryKind === 'free');
 
-    expect(synced.some((b) => b.recoveryKind != null)).toBe(false);
+    expect(free).toBeTruthy();
+    expect(free.startMinutes).toBe(570);
+    expect(free.endMinutes).toBe(900);
+    expect(free.title).toBe('Recovery / Free time');
+  });
+
+  it('never emits recovery that overlaps the following task', () => {
+    const blocks = [
+      task({ startMinutes: 480, endMinutes: 570 }),
+      task({ startMinutes: 582, endMinutes: 660 }),
+    ];
+
+    const synced = syncRecoveryBlocks(blocks);
+    const extra = synced.filter((b) => b.type !== ExecutionBlockType.TASK);
+
+    extra.forEach((block) => {
+      expect(block.endMinutes).toBeLessThanOrEqual(582);
+      expect(block.startMinutes).toBeGreaterThanOrEqual(570);
+    });
   });
 
   it('does not label a gap that a reserved break already explains', () => {
@@ -180,6 +199,7 @@ describe('optimized schedules keep recovery meaningful', () => {
       const breaks = day.blocks.filter(
         (b) => (b.type === ExecutionBlockType.BREAK || b.type === ExecutionBlockType.BUFFER)
           && b.recoveryKind !== 'lunch'
+          && b.recoveryKind !== 'free'
       );
 
       for (const block of breaks) {
@@ -193,9 +213,9 @@ describe('optimized schedules keep recovery meaningful', () => {
     }
   });
 
-  it('keeps separate sessions far enough apart for a micro break', () => {
+  it('keeps separate sessions far enough apart for the break they earned', () => {
     const { timeline } = optimized();
-    const micro = DEFAULT_SCHEDULING_CONFIG.recovery.micro.minMinutes;
+    const { micro, breakAfterSessionMinutes, shortTransitionMinutes } = DEFAULT_SCHEDULING_CONFIG.recovery;
 
     for (const day of timeline.days) {
       const tasksOnDay = day.blocks
@@ -213,10 +233,18 @@ describe('optimized schedules keep recovery meaningful', () => {
           continue;
         }
 
+        const sessionBlocks = tasksOnDay.filter((b) => prev.sessionId && b.sessionId === prev.sessionId);
+        const sessionMinutes = sessionBlocks.length > 0
+          ? sessionBlocks.reduce((sum, b) => sum + (b.endMinutes - b.startMinutes), 0)
+          : prev.endMinutes - prev.startMinutes;
+        const required = sessionMinutes >= breakAfterSessionMinutes
+          ? micro.minMinutes
+          : shortTransitionMinutes;
+
         expect(
           gap,
           `only ${gap}m between sessions at ${prev.endMinutes} on ${day.dateKey}`
-        ).toBeGreaterThanOrEqual(micro);
+        ).toBeGreaterThanOrEqual(required);
       }
     }
   });

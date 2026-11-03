@@ -305,7 +305,7 @@ describe('session-based scheduling', () => {
       }],
     });
 
-    const micro = DEFAULT_SCHEDULING_CONFIG.recovery.micro.minMinutes;
+    const { micro, breakAfterSessionMinutes, shortTransitionMinutes } = DEFAULT_SCHEDULING_CONFIG.recovery;
     const byDay = new Map();
     for (const session of result.sessions) {
       byDay.set(session.dateKey, [...(byDay.get(session.dateKey) ?? []), session]);
@@ -314,9 +314,15 @@ describe('session-based scheduling', () => {
     for (const [dateKey, sessions] of byDay) {
       sessions.sort((a, b) => a.startMinutes - b.startMinutes);
       for (let i = 1; i < sessions.length; i += 1) {
-        const gap = sessions[i].startMinutes - sessions[i - 1].endMinutes;
-        expect(gap, `${dateKey}: only ${gap}m after ${sessions[i - 1].id}`)
-          .toBeGreaterThanOrEqual(micro);
+        const previous = sessions[i - 1];
+        const gap = sessions[i].startMinutes - previous.endMinutes;
+        // Every session is separated; one long enough to earn a break gets at
+        // least a micro break even when no recovery block fit.
+        const required = previous.endMinutes - previous.startMinutes >= breakAfterSessionMinutes
+          ? micro.minMinutes
+          : shortTransitionMinutes;
+        expect(gap, `${dateKey}: only ${gap}m after ${previous.id}`)
+          .toBeGreaterThanOrEqual(required);
       }
     }
   });
@@ -452,6 +458,7 @@ describe('lunch preservation', () => {
 
   it('protects a midday break when the workload runs through it', () => {
     const { result } = schedule({
+      schedulingConfig: { lunch: { enabled: true } },
       tasks: Array.from({ length: 8 }, (_, i) => ({
         id: `t-${i}`,
         title: `Task ${i}`,
@@ -492,6 +499,7 @@ describe('lunch preservation', () => {
 
   it('skips its own lunch when a commitment already covers midday', () => {
     const { result } = schedule({
+      schedulingConfig: { lunch: { enabled: true } },
       tasks: Array.from({ length: 8 }, (_, i) => ({
         id: `t-${i}`,
         title: `Task ${i}`,

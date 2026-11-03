@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { HiSearch } from 'react-icons/hi';
 import { db, auth } from '../firebase/config';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { normalizeTaskFromDb } from '../services/normalization';
+import { normalizeProjectFromDb } from '../services/projectModel';
+import { ProjectColorLabel } from '../components/ProjectColorIndicator';
+import { getProjectAccentStyle, resolveProjectColor } from '../services/projectColor';
 import { getDayName, formatDisplayTimeRange } from '../services/timetableModels';
 import { getUserPriorityLabel } from '../services/priorityEngine';
+import './SearchView.css';
 
 const SearchView = () => {
   const location = useLocation();
@@ -52,7 +55,7 @@ const SearchView = () => {
     const unsubProjects = onSnapshot(projectsQuery, (snapshot) => {
       const map = new Map();
       snapshot.docs.forEach((doc) => {
-        map.set(doc.id, { id: doc.id, ...doc.data() });
+        map.set(doc.id, normalizeProjectFromDb({ id: doc.id, ...doc.data() }));
       });
       setProjects(map);
     });
@@ -105,14 +108,8 @@ const SearchView = () => {
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.25 }}
-      className="page-shell"
-      style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
-    >
-      <header className="page-header">
+    <div className="page-shell search-page">
+      <header className="page-header page-header--sticky">
         <h1 className="page-header__title">Search</h1>
         <p className="page-header__subtitle">
           Find tasks, projects, and scheduled commitments across your workspace.
@@ -134,7 +131,7 @@ const SearchView = () => {
         </button>
       </form>
 
-      <div style={{ display: 'grid', gap: 'var(--spacing-4)', flex: 1, minHeight: 0 }}>
+      <div>
         {loading ? (
           <div className="today-plan-loading">
             <div className="skeleton skeleton-title" />
@@ -142,113 +139,85 @@ const SearchView = () => {
             <div className="skeleton skeleton-text" style={{ width: '70%' }} />
           </div>
         ) : !normalizedQuery ? (
-          <div className="card card-lg text-light">
-            Enter a search term to explore tasks, projects, and timetable blocks.
-          </div>
+          <p className="search-empty">
+            Enter a keyword to find tasks, projects, and timetable blocks.
+          </p>
         ) : (
           <>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                gap: 'var(--spacing-3)',
-              }}
-            >
+            <div className="search-stats">
               {[
                 { label: 'Tasks', count: searchResults.taskResults.length },
                 { label: 'Projects', count: searchResults.projectResults.length },
                 { label: 'Timetable', count: searchResults.blockResults.length },
               ].map((stat) => (
-                <div key={stat.label} className="card card-sm">
-                  <div className="metadata">{stat.label}</div>
-                  <div
-                    style={{
-                      fontSize: 'var(--font-size-3xl)',
-                      fontWeight: 'var(--font-weight-semibold)',
-                      color: 'var(--text-color-dark)',
-                      marginTop: 'var(--spacing-1)',
-                    }}
-                  >
-                    {stat.count}
-                  </div>
-                </div>
+                <span key={stat.label}>
+                  {stat.label} <strong>{stat.count}</strong>
+                </span>
               ))}
             </div>
 
             {searchResults.taskResults.length > 0 && (
-              <section className="card">
-                <h2 style={{ margin: 0, fontSize: 'var(--font-size-lg)', color: 'var(--text-color-dark)' }}>
-                  Matching Tasks
-                </h2>
-                <div style={{ marginTop: 'var(--spacing-3)', display: 'grid', gap: 'var(--spacing-2)' }}>
-                  {searchResults.taskResults.map((task) => (
-                    <div key={task.id} className="card card-sm" style={{ boxShadow: 'none' }}>
-                      <div className="font-medium text-dark">{task.title}</div>
-                      <div className="text-sm text-light" style={{ marginTop: 4 }}>
-                        {task.description || 'No description'}
-                      </div>
-                      <div className="metadata" style={{ marginTop: 'var(--spacing-2)', display: 'flex', gap: 'var(--spacing-2)' }}>
-                        <span>{projects.get(task.projectId)?.name || 'No project'}</span>
+              <section className="search-section">
+                <h2>Tasks</h2>
+                {searchResults.taskResults.map((task) => (
+                    <div key={task.id} className="search-result">
+                      <div className="search-result__title">{task.title}</div>
+                      <div className="search-result__meta">
+                        {task.projectId && projects.get(task.projectId) ? (
+                          <ProjectColorLabel project={projects.get(task.projectId)} />
+                        ) : null}
                         <span>{getUserPriorityLabel(task.priority)}</span>
                       </div>
                     </div>
-                  ))}
-                </div>
+                ))}
               </section>
             )}
 
             {searchResults.projectResults.length > 0 && (
-              <section className="card">
-                <h2 style={{ margin: 0, fontSize: 'var(--font-size-lg)', color: 'var(--text-color-dark)' }}>
-                  Matching Projects
-                </h2>
-                <div style={{ marginTop: 'var(--spacing-3)', display: 'grid', gap: 'var(--spacing-2)' }}>
-                  {searchResults.projectResults.map((project) => (
-                    <div key={project.id} className="card card-sm" style={{ boxShadow: 'none' }}>
-                      <div className="font-medium text-dark">{project.name}</div>
+              <section className="search-section">
+                <h2>Projects</h2>
+                {searchResults.projectResults.map((project) => (
+                    <div
+                      key={project.id}
+                      className="search-result"
+                      style={resolveProjectColor(project) ? getProjectAccentStyle(project.color) : undefined}
+                    >
+                      <ProjectColorLabel project={project} />
                     </div>
-                  ))}
-                </div>
+                ))}
               </section>
             )}
 
             {searchResults.blockResults.length > 0 && (
-              <section className="card">
-                <h2 style={{ margin: 0, fontSize: 'var(--font-size-lg)', color: 'var(--text-color-dark)' }}>
-                  Matching Timetable Blocks
-                </h2>
-                <div style={{ marginTop: 'var(--spacing-3)', display: 'grid', gap: 'var(--spacing-2)' }}>
-                  {searchResults.blockResults.map((block) => (
-                    <div key={block.id} className="card card-sm" style={{ boxShadow: 'none' }}>
-                      <div className="font-medium text-dark">
+              <section className="search-section">
+                <h2>Timetable</h2>
+                {searchResults.blockResults.map((block) => (
+                    <div key={block.id} className="search-result">
+                      <div className="search-result__title">
                         {block.title || block.name || 'Untitled block'}
                       </div>
-                      <div className="text-sm text-light" style={{ marginTop: 4 }}>
-                        {block.description || block.category || 'Scheduled commitment'}
-                      </div>
-                      <div className="metadata" style={{ marginTop: 'var(--spacing-2)', display: 'flex', gap: 'var(--spacing-2)' }}>
+                      <div className="search-result__meta">
                         <span>{getDayName(block.day || 0)}</span>
                         <span>
                           {formatDisplayTimeRange(block.startMinutes || 0, block.endMinutes || 0)}
                         </span>
                       </div>
                     </div>
-                  ))}
-                </div>
+                ))}
               </section>
             )}
 
             {searchResults.taskResults.length === 0 &&
               searchResults.projectResults.length === 0 &&
               searchResults.blockResults.length === 0 && (
-                <div className="card card-lg text-light">
-                  No matches found for &ldquo;{searchQuery}&rdquo;. Try a broader keyword.
-                </div>
+                <p className="search-empty">
+                  No matches for “{searchQuery}”.
+                </p>
               )}
           </>
         )}
       </div>
-    </motion.div>
+    </div>
   );
 };
 

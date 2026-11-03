@@ -6,6 +6,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ZenTime Terms of Service</title>
+  <meta name="description" content="The terms that apply when you use the ZenTime productivity app." />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
 
   <style>
     * {
@@ -93,7 +95,7 @@
     <h1>Terms of Service</h1>
 
     <div class="subtitle">
-      Last updated: May 2026
+      Last updated: September 2, 2026
     </div>
 
     <p>
@@ -117,16 +119,69 @@
     <h2>Accounts</h2>
 
     <p>
-      Users may sign in using Google Authentication or email/password login.
-      Users are responsible for maintaining the security of their accounts.
+      Users sign in to ZenTime using Google Sign-In through Firebase
+      Authentication. Users are responsible for maintaining the security of
+      their Google account and for activity associated with their ZenTime
+      account. ZenTime does not use Gmail, Google Drive, Google Contacts, or
+      other Google services for sign-in beyond Google Sign-In identity.
     </p>
 
     <h2>Google Calendar Integration</h2>
 
     <p>
-      If users choose to connect Google Calendar, ZenTime will access calendar
-      information only for features related to scheduling, timetable generation,
-      and productivity planning.
+      Connecting Google Calendar is optional and user-initiated. Until you
+      choose to connect Calendar in ZenTime, ZenTime does not access your
+      Google Calendar data.
+    </p>
+
+    <p>
+      When you connect Calendar, ZenTime requests only the following Google
+      OAuth scope:
+    </p>
+
+    <p>
+      https://www.googleapis.com/auth/calendar.readonly
+    </p>
+
+    <p>
+      This permission is read-only. ZenTime does not create, edit, move, or
+      delete Google Calendar events.
+    </p>
+
+    <p>
+      ZenTime reads the user’s primary calendar and imports timed dateTime
+      events for scheduling, timetable generation, planning, and conflict
+      handling. Imported Calendar information may be stored in ZenTime’s
+      Firestore database. All-day date-only Calendar events are not imported
+      by the current implementation.
+    </p>
+
+    <p>
+      The Google account used for Calendar must match the currently signed-in
+      ZenTime Google account, as enforced by the application. Users are
+      responsible for choosing the correct Google account when connecting
+      Calendar.
+    </p>
+
+    <p>
+      Users can disconnect Google Calendar from ZenTime. Disconnecting
+      removes the imported Google Calendar event data maintained by ZenTime.
+    </p>
+
+    <h2>Account and Data Deletion</h2>
+
+    <p>
+      Users may request account and data deletion by contacting
+      <a href="mailto:sanjaythesensei@gmail.com">sanjaythesensei@gmail.com</a>.
+    </p>
+
+    <h2>Privacy Policy</h2>
+
+    <p>
+      The
+      <a href="/privacy.html">Privacy Policy</a>
+      explains how personal information and Google Calendar data are
+      collected, used, stored, and deleted.
     </p>
 
     <h2>Service Availability</h2>

@@ -1,13 +1,4 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import {
-  DndContext,
-  closestCenter,
-  useSensors,
-  useSensor,
-  PointerSensor,
-  DragOverlay,
-} from '@dnd-kit/core';
+import React, { forwardRef, useMemo, useState, useEffect, useRef, useCallback, useImperativeHandle } from 'react';
 import {
   SortableContext,
   verticalListSortingStrategy,
@@ -18,11 +9,13 @@ import TaskItem from './TaskItem';
 import TaskForm from './TaskForm';
 import TaskDetailPanel from './TaskDetailPanel';
 import { parseNaturalLanguageTaskInput } from '../services/taskBehaviorEngine';
+import { groupTasksByCompletedDay } from '../services/taskScope';
 import { useToast } from '../contexts/ToastContext';
 import { playSound, SOUND_EVENTS } from '../services/soundEngine';
+import { usePersistedSplitWidth } from '../hooks/usePersistedSplitWidth';
 import './TaskManager.css';
 
-const TaskManager = ({
+const TaskManager = forwardRef(({
   focusTasks,
   secondaryTasks,
   otherTasks,
@@ -30,6 +23,7 @@ const TaskManager = ({
   onAddTask,
   onUpdateTask,
   onDeleteTask,
+  onRestoreTask,
   onToggleComplete,
   onStartFocusMode,
   onUpdateTaskFields,
@@ -40,11 +34,15 @@ const TaskManager = ({
   openTaskFormSignal = 0,
   defaultProjectId = '',
   onCreateProject,
-}) => {
+  taskCatalog,
+  listKind = 'open',
+  hideCapture = false,
+  emptyCopy,
+  showProjectMeta,
+}, ref) => {
   const { show: showToast } = useToast();
   const [showTaskForm, setShowTaskForm] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
-  const [activeId, setActiveId] = useState(null);
   const [quickTitle, setQuickTitle] = useState('');
   const [orderedIds, setOrderedIds] = useState([]);
   const [highlightedId, setHighlightedId] = useState(null);
@@ -54,6 +52,11 @@ const TaskManager = ({
   const highlightTimerRef = useRef(null);
   const completingTimerRef = useRef(null);
   const quickInputRef = useRef(null);
+  const { width: editorWidth, beginResize: beginEditorResize } = usePersistedSplitWidth('tasksEditorWidth', {
+    defaultValue: 360,
+    min: 280,
+    max: 520,
+  });
 
   useEffect(() => {
     if (openTaskFormSignal > 0) setShowTaskForm(true);
@@ -105,14 +108,35 @@ const TaskManager = ({
     [completedTasks]
   );
 
+  const completedByDay = useMemo(
+    () => groupTasksByCompletedDay(listKind === 'completed' ? orderedTasks : sortedCompleted),
+    [listKind, orderedTasks, sortedCompleted]
+  );
+
   const detailTaskLive = useMemo(() => {
     if (!detailTask?.id) return null;
-    return [...allActiveTasks, ...completedTasks].find((t) => t.id === detailTask.id) || detailTask;
-  }, [detailTask, allActiveTasks, completedTasks]);
+    const catalog = Array.isArray(taskCatalog) ? taskCatalog : [...allActiveTasks, ...completedTasks];
+    return catalog.find((t) => t.id === detailTask.id) || [...allActiveTasks, ...completedTasks].find((t) => t.id === detailTask.id) || detailTask;
+  }, [detailTask, allActiveTasks, completedTasks, taskCatalog]);
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
-  );
+  const handleSortableDragEnd = useCallback(async (event) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const oldIndex = orderedIds.indexOf(active.id);
+    const newIndex = orderedIds.indexOf(over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+
+    const nextIds = arrayMove(orderedIds, oldIndex, newIndex);
+    setOrderedIds(nextIds);
+    if (onReorderTasks) {
+      await onReorderTasks(nextIds);
+    }
+  }, [orderedIds, onReorderTasks]);
+
+  useImperativeHandle(ref, () => ({
+    handleSortableDragEnd,
+  }), [handleSortableDragEnd]);
 
   const revealCreatedTask = (taskId, title) => {
     if (!taskId) return;
@@ -149,7 +173,7 @@ const TaskManager = ({
   };
 
   const handleToggleComplete = async (taskId) => {
-    const task = [...allActiveTasks, ...completedTasks].find((t) => t.id === taskId);
+    const task = [...allActiveTasks, ...completedTasks, ...(Array.isArray(taskCatalog) ? taskCatalog : [])].find((t) => t.id === taskId);
     const willComplete = task && !task.completed;
 
     if (willComplete) {
@@ -161,19 +185,12 @@ const TaskManager = ({
     await onToggleComplete(taskId, { silent: willComplete });
   };
 
-  const handleDragEnd = async (event) => {
-    const { active, over } = event;
-    setActiveId(null);
-    if (!over || active.id === over.id) return;
-
-    const oldIndex = orderedIds.indexOf(active.id);
-    const newIndex = orderedIds.indexOf(over.id);
-    if (oldIndex < 0 || newIndex < 0) return;
-
-    const nextIds = arrayMove(orderedIds, oldIndex, newIndex);
-    setOrderedIds(nextIds);
-    if (onReorderTasks) {
-      await onReorderTasks(nextIds);
+  const handleRenameTask = async (taskId, title) => {
+    try {
+      await onUpdateTaskFields(taskId, { title });
+    } catch (error) {
+      console.error('Error renaming task: ', error);
+      showToast('Could not rename that task. Please try again.', { type: 'error', sound: false });
     }
   };
 
@@ -183,11 +200,16 @@ const TaskManager = ({
       <TaskItem
         key={task.id}
         task={task}
+        projects={projects}
+        showProjectMeta={showProjectMeta ?? !defaultProjectId}
         onToggleComplete={handleToggleComplete}
         onEdit={() => setEditingTask(task)}
         onDelete={onDeleteTask}
+        onRestore={listKind === 'deleted' ? onRestoreTask : undefined}
+        onRename={handleRenameTask}
         onStartFocusMode={onStartFocusMode}
         onOpenDetail={setDetailTask}
+        isSelected={detailTaskLive?.id === task.id}
         priorityInfo={priorityInfo}
         showPriorityExplanation={showPriorityExplanations}
         isBlocked={priorityInfo?.blocked || task.isBlocked}
@@ -202,17 +224,42 @@ const TaskManager = ({
     <TaskItem
       key={task.id}
       task={task}
+      projects={projects}
+      showProjectMeta={showProjectMeta ?? !defaultProjectId}
       onToggleComplete={handleToggleComplete}
       onEdit={() => setEditingTask(task)}
       onDelete={onDeleteTask}
+      onRestore={listKind === 'deleted' ? onRestoreTask : undefined}
       onOpenDetail={setDetailTask}
+      isSelected={detailTaskLive?.id === task.id}
       showCompletedMeta
     />
   );
 
+  const renderCompletedByDay = () => (
+    <div className="task-completed-days">
+      {completedByDay.map((group) => (
+        <section key={group.key} className="task-completed-day" aria-labelledby={`completed-day-${group.key}`}>
+          <h2 id={`completed-day-${group.key}`} className="task-completed-day__heading">
+            <span className="task-completed-day__title">{group.label}</span>
+            {group.detail && (
+              <span className="task-completed-day__meta">{group.detail}</span>
+            )}
+            <span className="task-completed-day__rule" aria-hidden="true" />
+          </h2>
+          <div className="task-list">
+            {group.tasks.map(renderCompletedTask)}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+
   return (
+    <div className="task-manager-shell">
     <div className="task-manager">
-      <form className="task-capture" onSubmit={handleQuickAdd}>
+      {!hideCapture && (
+      <form className="task-capture" onSubmit={handleQuickAdd} data-coachmark="tasks-capture">
         <input
           ref={quickInputRef}
           type="text"
@@ -233,55 +280,52 @@ const TaskManager = ({
           Details
         </button>
       </form>
+      )}
 
-      {orderedTasks.length === 0 ? (
+      {orderedTasks.length === 0 && sortedCompleted.length === 0 ? (
         <div className="task-list__empty">
-          Nothing here yet. Type above and press Enter to capture your first task.
+          {emptyCopy || 'Nothing here yet. Type above and press Enter to capture your first task.'}
         </div>
       ) : (
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragStart={(e) => setActiveId(e.active.id)}
-          onDragEnd={handleDragEnd}
-        >
-          <SortableContext items={orderedIds} strategy={verticalListSortingStrategy}>
+        <div className="task-manager__scroll">
+          {orderedTasks.length === 0 ? (
+            <div className="task-list__empty">
+              {emptyCopy || 'No open tasks in this view.'}
+            </div>
+          ) : listKind === 'open' ? (
+            <SortableContext items={orderedIds} strategy={verticalListSortingStrategy}>
+              <div className="task-list">
+                {orderedTasks.map(renderActiveTask)}
+              </div>
+            </SortableContext>
+          ) : listKind === 'completed' ? (
+            renderCompletedByDay()
+          ) : (
             <div className="task-list">
               {orderedTasks.map(renderActiveTask)}
             </div>
-          </SortableContext>
-          <DragOverlay>
-            {activeId ? <TaskItem task={taskById.get(activeId)} isDragging /> : null}
-          </DragOverlay>
-        </DndContext>
-      )}
+          )}
 
-      {sortedCompleted.length > 0 && (
-        <section className="task-completed-section">
-          <button
-            type="button"
-            className="task-completed-section__toggle"
-            onClick={() => setCompletedExpanded((v) => !v)}
-            aria-expanded={completedExpanded}
-          >
-            <span className="task-completed-section__label">
-              Completed · {sortedCompleted.length} {completedExpanded ? '▾' : '▸'}
-            </span>
-          </button>
-          <AnimatePresence initial={false}>
-            {completedExpanded && (
-              <motion.div
-                className="task-completed-section__list"
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: 'auto', opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.2, ease: 'easeOut' }}
+          {listKind === 'open' && sortedCompleted.length > 0 && (
+            <section className="task-completed-section">
+              <button
+                type="button"
+                className="task-completed-section__toggle"
+                onClick={() => setCompletedExpanded((v) => !v)}
+                aria-expanded={completedExpanded}
               >
-                {sortedCompleted.map(renderCompletedTask)}
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </section>
+                <span className="task-completed-section__label">
+                  Completed · {sortedCompleted.length} {completedExpanded ? '▾' : '▸'}
+                </span>
+              </button>
+              {completedExpanded && (
+                <div className="task-completed-section__list">
+                  {renderCompletedByDay()}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
       )}
 
       {showTaskForm && (
@@ -312,20 +356,47 @@ const TaskManager = ({
           defaultProjectId={editingTask.projectId || defaultProjectId}
         />
       )}
+    </div>
 
-      {detailTaskLive && (
+    <div
+      className="zen-split-handle zen-split-handle--editor"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize task editor"
+      onPointerDown={(event) => beginEditorResize(event, { invert: true })}
+    />
+
+    <section
+      className={`task-workspace-pane${detailTaskLive ? ' has-task' : ''}`}
+      aria-label="Task details"
+      style={{ flex: `0 0 ${editorWidth}px`, width: editorWidth, maxWidth: editorWidth }}
+    >
+      {detailTaskLive ? (
         <TaskDetailPanel
+          variant="workspace"
           task={detailTaskLive}
           projects={projects}
           onClose={() => setDetailTask(null)}
           onUpdateFields={onUpdateTaskFields}
           onToggleComplete={onToggleComplete}
           onStartFocus={onStartFocusMode}
-          onDelete={onDeleteTask}
+          onDelete={(taskId) => onDeleteTask?.(taskId, { alreadyConfirmed: true })}
+          onRestore={onRestoreTask}
+          onEditTask={(current) => setEditingTask(current)}
         />
+      ) : (
+        <div className="task-workspace-empty" role="status">
+          <p className="task-workspace-empty__title">Select a task</p>
+          <p className="task-workspace-empty__copy">
+            Choose a task from the list to write notes and work through its checklist.
+          </p>
+        </div>
       )}
+    </section>
     </div>
   );
-};
+});
+
+TaskManager.displayName = 'TaskManager';
 
 export default TaskManager;

@@ -4,6 +4,8 @@
  * @module services/executionAssistantStorage
  */
 
+import { currentAuthUid, readUserScopedItem, writeUserScopedItem } from './authSession';
+
 const STORAGE_KEY = 'zentime_execution_assistant';
 
 const defaultState = {
@@ -17,9 +19,11 @@ const defaultState = {
  * @returns {typeof defaultState}
  */
 export function loadAssistantState() {
-  if (typeof localStorage === 'undefined') return { ...defaultState };
+  if (typeof localStorage === 'undefined' || !currentAuthUid()) {
+    return { ...defaultState };
+  }
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readUserScopedItem(STORAGE_KEY);
     if (!raw) return { ...defaultState };
     const parsed = JSON.parse(raw);
     return {
@@ -39,9 +43,9 @@ export function loadAssistantState() {
  * @param {Partial<typeof defaultState>} updates
  */
 export function saveAssistantState(updates) {
-  if (typeof localStorage === 'undefined') return;
+  if (typeof localStorage === 'undefined' || !currentAuthUid()) return;
   const next = { ...loadAssistantState(), ...updates };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  writeUserScopedItem(STORAGE_KEY, JSON.stringify(next));
 }
 
 /**

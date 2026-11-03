@@ -4,19 +4,24 @@
 
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import { format } from 'date-fns';
 import {
   HiLink,
   HiPlay,
-  HiRefresh,
   HiCalendar,
   HiMoon,
 } from 'react-icons/hi';
 import FocusMode from './FocusMode';
+import TypewriterText from './TypewriterText';
 import TaskDetailsModal from './TaskDetailsModal';
+import TaskDetailPanel from './TaskDetailPanel';
+import TaskForm from './TaskForm';
+import { auth, db } from '../firebase/config';
+import { doc, updateDoc } from 'firebase/firestore';
+import { serializeTaskForDb } from '../services/normalization';
 import { minutesToTimeString, formatDisplayTime, formatDisplayTimeRange } from '../services/normalization';
 import { formatBlockDuration } from '../services/calendarBlockLayout';
+import RecoveryBlockDialog from './RecoveryBlockDialog';
 import { useAppState } from '../state/appState';
 import { useToast } from '../contexts/ToastContext';
 import { useExecutionActions } from '../hooks/useExecutionActions';
@@ -29,6 +34,12 @@ import {
   isExecutableTaskBlock,
   isSleepBlock,
 } from '../execution/adapters/blockSemantics.js';
+import { ProjectColorLabel } from './ProjectColorIndicator';
+import {
+  getProjectAccentStyle,
+  resolveBlockProjectColor,
+} from '../services/projectColor';
+import { uniqueScheduleWarnings } from '../execution/scheduling/conflictPolicy';
 import './TodaysPlan.css';
 
 const STATUS_BADGES = {
@@ -50,7 +61,9 @@ const TodaysPlan = () => {
   const navigate = useNavigate();
   const [selectedBlock, setSelectedBlock] = useState(null);
   const [selectedTask, setSelectedTask] = useState(null);
+  const [editingTask, setEditingTask] = useState(null);
   const [showFocusMode, setShowFocusMode] = useState(false);
+  const [recoveryDetail, setRecoveryDetail] = useState(null);
   const { state } = useAppState();
   const { show: showToast } = useToast();
   const {
@@ -62,9 +75,6 @@ const TodaysPlan = () => {
   const {
     loading,
     planning,
-    calendarActionLoading,
-    calendarConnection,
-    calendarMessage,
     planMessage,
     timetableWithCalendar,
     scheduleDiagnostics,
@@ -77,7 +87,6 @@ const TodaysPlan = () => {
     nextBestTask,
     currentEnergy,
     planDay,
-    syncCalendar,
     startFromBlock,
     resolveTaskExecution,
     scheduleExplainability,
@@ -85,6 +94,7 @@ const TodaysPlan = () => {
     blockAwareness,
     currentTask,
     nextTask,
+    projects,
   } = useTodaysPlanController();
 
   const nowMinutes = blockAwareness?.nowMinutes ?? ((new Date().getHours() * 60) + new Date().getMinutes());
@@ -96,6 +106,12 @@ const TodaysPlan = () => {
     () => new Set(blockedTasks.map((t) => t.id)),
     [blockedTasks]
   );
+
+  const tasksById = useMemo(() => {
+    const map = new Map();
+    (tasks ?? []).forEach((task) => map.set(task.id, task));
+    return map;
+  }, [tasks]);
 
   const timelineItems = useMemo(() => {
     return timetableWithCalendar
@@ -203,12 +219,8 @@ const TodaysPlan = () => {
   }
 
   return (
-    <motion.div
-      className="today-plan-shell page-shell"
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-    >
+    <div className="today-plan-layout">
+    <div className="today-plan-shell page-shell">
       <header className="today-plan-header">
         <div>
           <span className="today-plan-header__eyebrow">Today&apos;s plan</span>
@@ -219,18 +231,11 @@ const TodaysPlan = () => {
           <ExecutionIntensityChip />
           <button
             className="btn btn-ghost btn-sm"
-            onClick={syncCalendar}
-            disabled={calendarActionLoading}
+            onClick={() => navigate('/connections')}
             type="button"
           >
-            {calendarConnection?.status === 'connected' ? (
-              <HiRefresh className="icon icon-sm" />
-            ) : (
-              <HiLink className="icon icon-sm" />
-            )}
-            {calendarConnection?.status === 'connected'
-              ? calendarActionLoading ? 'Syncing…' : 'Sync'
-              : 'Calendar'}
+            <HiLink className="icon icon-sm" />
+            Connections
           </button>
           <button
             className="btn btn-primary btn-sm"
@@ -247,7 +252,10 @@ const TodaysPlan = () => {
         <section className="today-plan-target">
           <div className="today-plan-target__label">Weekly target</div>
           <div className="today-plan-target__bar">
-            <div className="today-plan-target__fill" style={{ width: `${targetPct}%` }} />
+            <div
+              className="today-plan-target__fill"
+              style={{ '--target-progress': Math.max(0, Math.min(1, targetPct / 100)) }}
+            />
           </div>
           <div className="today-plan-target__meta">
             <span>{Math.round(weeklyScheduled / 60)}h committed</span>
@@ -256,13 +264,17 @@ const TodaysPlan = () => {
         </section>
       )}
 
-      {(planMessage || calendarMessage) && (
-        <div className="alert alert--info">{planMessage || calendarMessage}</div>
+      {planMessage && (
+        <div className="alert alert--info">{planMessage}</div>
       )}
 
-      {scheduleWarnings?.some((w) => w.type === 'capacity' || w.type === 'unscheduled') && (
+      {scheduleWarnings?.some((w) => w.type === 'capacity' || w.type === 'unscheduled' || w.type === 'constraint') && (
         <div className="alert alert--warning">
-          {scheduleWarnings.find((w) => w.type === 'capacity' || w.type === 'unscheduled')?.message}
+          {uniqueScheduleWarnings(
+            scheduleWarnings.filter((w) => w.type === 'capacity' || w.type === 'unscheduled' || w.type === 'constraint'),
+          ).map((w) => (
+            <p key={w.id || w.message} style={{ margin: 0 }}>{w.message}</p>
+          ))}
         </div>
       )}
 
@@ -318,7 +330,14 @@ const TodaysPlan = () => {
           <div className="today-plan-empty-state__icon" aria-hidden="true">
             <HiCalendar />
           </div>
-          <p className="today-plan-empty-state__title">Nothing scheduled yet</p>
+          <p className="today-plan-empty-state__title">
+            <TypewriterText
+              text="Nothing scheduled yet"
+              onceKey="plan-empty-title"
+              charMs={24}
+              startDelayMs={80}
+            />
+          </p>
           <p className="today-plan-empty-state__desc">
             {forecast.bestMove || 'Plan your day to see a calm, realistic timeline of focus sessions.'}
           </p>
@@ -330,35 +349,38 @@ const TodaysPlan = () => {
         <section className="today-plan-timeline">
           <h2 className="today-plan-section-label">Timeline</h2>
           <div className="today-plan-timeline-list">
-          {timelineItems.map(({ block, status, isTask, isSleep, isCommitment, isRecovery, allowsExecution }, index) => (
-            <motion.div
+          {timelineItems.map(({ block, status, isTask, isSleep, isCommitment, isRecovery, allowsExecution }, index) => {
+            const projectColor = resolveBlockProjectColor(block, projects, tasksById);
+            const projectAccentStyle = projectColor ? getProjectAccentStyle(projectColor) : undefined;
+
+            return (
+            <div
               key={block.id || `${block.name}-${block.startMinutes}`}
-              className={`timeline-session timeline-session--${status}${isCommitment ? ' timeline-session--commitment' : ''}${isRecovery ? ' timeline-session--recovery' : ''}${isSleep ? ' timeline-session--sleep' : ''}`}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{
-                delay: index * 0.035,
-                duration: 0.3,
-                ease: [0.22, 1, 0.36, 1],
-              }}
+              className={`timeline-session timeline-session--${status}${projectColor ? ' timeline-session--project-colored' : ''}${isCommitment ? ' timeline-session--commitment' : ''}${isRecovery ? ' timeline-session--recovery' : ''}${isSleep ? ' timeline-session--sleep' : ''}`}
+              style={projectAccentStyle}
             >
               <div className="timeline-session__rail">
                 <div className="timeline-session__time">
                   {formatDisplayTime(block.startMinutes)}
                 </div>
-                <div className="timeline-session__dot" />
+                <div className="timeline-session__dot" aria-hidden="true" />
                 {index < timelineItems.length - 1 && <div className="timeline-session__line" />}
               </div>
 
               <div
-                className="timeline-session__card"
+                className={`timeline-session__card${projectColor ? ' timeline-session__card--project-colored' : ''}`}
+                style={projectAccentStyle}
                 onClick={() => {
+                  if (isRecovery) {
+                    setRecoveryDetail(block);
+                    return;
+                  }
                   if (status !== 'blocked' && (allowsExecution || isCommitment || isSleep)) {
                     setSelectedBlock(block);
                   }
                 }}
-                role={allowsExecution || isCommitment || isSleep ? 'button' : undefined}
-                tabIndex={allowsExecution || isCommitment || isSleep ? 0 : undefined}
+                role={allowsExecution || isCommitment || isSleep || isRecovery ? 'button' : undefined}
+                tabIndex={allowsExecution || isCommitment || isSleep || isRecovery ? 0 : undefined}
               >
                 <div className="timeline-session__card-top">
                   {isSleep && (
@@ -366,7 +388,11 @@ const TodaysPlan = () => {
                   )}
                   {isCommitment && !isSleep && (
                     <div className="timeline-session__commitment">
-                      {block.sourceType === 'calendar' ? 'Calendar' : 'Commitment'}
+                      {block.sourceType === 'microsoft_calendar' || block.sourceType === 'outlook'
+                        ? 'Outlook'
+                        : block.sourceType === 'google_calendar' || block.sourceType === 'calendar'
+                          ? 'Google Calendar'
+                          : 'Commitment'}
                     </div>
                   )}
                   <div className="timeline-session__badges">
@@ -411,8 +437,9 @@ const TodaysPlan = () => {
                 )}
 
               </div>
-            </motion.div>
-          ))}
+            </div>
+            );
+          })}
           </div>
         </section>
       )}
@@ -428,17 +455,29 @@ const TodaysPlan = () => {
               : 'These tasks could not be placed within the planning horizon.'}
           </p>
           <div className="today-plan-backlog__list">
-            {[...backlogTasks, ...otherUnscheduled].map((item) => (
+            {[...backlogTasks, ...otherUnscheduled].map((item) => {
+              const task = item.taskId ? tasksById.get(item.taskId) : null;
+              const resolvedProject = task?.projectId && projects instanceof Map
+                ? projects.get(task.projectId)
+                : null;
+
+              return (
               <div key={item.taskId || item.title} className="backlog-item">
                 <div>
                   <div className="backlog-item__title">{item.title}</div>
                   <div className="backlog-item__reason">{item.reason}</div>
+                  {resolvedProject && (
+                    <div className="backlog-item__project">
+                      <ProjectColorLabel project={resolvedProject} />
+                    </div>
+                  )}
                 </div>
                 <span className="badge badge--muted">
                   {item.bucket === 'backlog' ? 'Backlog' : 'Unscheduled'}
                 </span>
               </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
@@ -482,7 +521,47 @@ const TodaysPlan = () => {
         />
       )}
 
-      {selectedBlock && (
+      {recoveryDetail && (
+        <RecoveryBlockDialog
+          block={recoveryDetail}
+          onClose={() => setRecoveryDetail(null)}
+        />
+      )}
+    </div>
+
+      {selectedBlock && selectedBlockTask && !editingTask && (
+        <TaskDetailPanel
+          variant="modal"
+          task={selectedBlockTask}
+          projects={projects}
+          onClose={() => setSelectedBlock(null)}
+          onUpdateFields={async (taskId, fields) => {
+            if (!auth.currentUser) return;
+            await updateDoc(doc(db, 'tasks', taskId), {
+              ...fields,
+              updatedAt: new Date().toISOString(),
+            });
+          }}
+          onToggleComplete={async () => {
+            await completeActiveTask(selectedBlockTask);
+            showToast('Task completed', { sound: true, duration: 2200 });
+          }}
+          onStartFocus={() => startTaskExecution(selectedBlock)}
+          onStartPomodoro={async () => {
+            const task = selectedBlockTask ?? { id: selectedBlock.taskId, title: selectedBlock.name };
+            await startPomodoroForTaskAndOpen(task, selectedBlock);
+            setSelectedBlock(null);
+          }}
+          onSkip={async () => {
+            await skipActiveTask(selectedBlockTask);
+            setSelectedBlock(null);
+            showToast('Skipped for today', { duration: 1800 });
+          }}
+          onEditTask={(current) => setEditingTask(current)}
+        />
+      )}
+
+      {selectedBlock && !selectedBlockTask && (
         <TaskDetailsModal
           block={selectedBlock}
           task={selectedBlockTask}
@@ -524,8 +603,24 @@ const TodaysPlan = () => {
         />
       )}
 
+      {editingTask && (
+        <TaskForm
+          task={editingTask}
+          onSave={async (data) => {
+            if (!auth.currentUser) return;
+            await updateDoc(
+              doc(db, 'tasks', editingTask.id),
+              serializeTaskForDb({ ...editingTask, ...data, id: editingTask.id }, auth.currentUser.uid),
+            );
+            setEditingTask(null);
+          }}
+          onCancel={() => setEditingTask(null)}
+          projects={projects}
+        />
+      )}
+
       <ScheduleDebugPanel explainability={scheduleExplainability} tasks={tasks} />
-    </motion.div>
+    </div>
   );
 };
 

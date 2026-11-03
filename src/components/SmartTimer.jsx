@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import './SmartTimer.css'; // For custom styling
+import { currentAuthUid, readUserScopedItem, writeUserScopedItem } from '../services/authSession';
 
 const FOCUS_DURATIONS = {
   low: 20 * 60,   // 20 minutes
@@ -23,11 +23,13 @@ const SmartTimer = ({ effortLevel, onCompleteFocus }) => {
   const initialFocusDuration = useRef(FOCUS_DURATIONS[effortLevel] || FOCUS_DURATIONS.medium);
   const initialBreakDuration = useRef(BREAK_DURATIONS[effortLevel] || BREAK_DURATIONS.medium);
 
-  // Load state from localStorage on mount
   useEffect(() => {
-    const savedState = JSON.parse(localStorage.getItem('smartTimerState'));
-    if (savedState) {
-      // Only load if the task and effort level match, otherwise it's a new session
+    const uid = currentAuthUid();
+    if (!uid) return undefined;
+    try {
+      const raw = readUserScopedItem('smartTimerState', uid);
+      if (!raw) return undefined;
+      const savedState = JSON.parse(raw);
       if (savedState.effortLevel === effortLevel) {
         setTimerType(savedState.timerType);
         setTimeLeft(savedState.timeLeft);
@@ -36,15 +38,17 @@ const SmartTimer = ({ effortLevel, onCompleteFocus }) => {
         initialFocusDuration.current = savedState.initialFocusDuration;
         initialBreakDuration.current = savedState.initialBreakDuration;
       } else {
-        // Reset if effort level changed or new task
         resetTimer();
       }
+    } catch {
+      // ignore corrupt storage
     }
   }, [effortLevel]);
 
-  // Save state to localStorage whenever it changes
   useEffect(() => {
-    localStorage.setItem('smartTimerState', JSON.stringify({
+    const uid = currentAuthUid();
+    if (!uid) return;
+    writeUserScopedItem('smartTimerState', JSON.stringify({
       timerType,
       timeLeft,
       isRunning,
@@ -52,7 +56,7 @@ const SmartTimer = ({ effortLevel, onCompleteFocus }) => {
       effortLevel,
       initialFocusDuration: initialFocusDuration.current,
       initialBreakDuration: initialBreakDuration.current,
-    }));
+    }), uid);
   }, [timerType, timeLeft, isRunning, intervalsCompleted, effortLevel]);
 
   // Timer countdown logic

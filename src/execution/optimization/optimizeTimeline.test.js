@@ -123,6 +123,19 @@ describe('optimizeTimeline', () => {
     expect(check.valid).toBe(true);
   });
 
+  it('falls back to the scheduler timeline if optimized recovery would be invalid', () => {
+    const { context, timeline } = makeTimeline();
+    const result = optimizeTimeline(timeline, {
+      tasks: context.tasks,
+      executionContext: context,
+    });
+    const check = validateScheduleHardConstraints(result.timeline, context, {
+      commitmentReference: timeline,
+      taskContext: buildTaskContext(context.tasks),
+    });
+    expect(check.valid).toBe(true);
+  });
+
   it('does not duplicate task IDs', () => {
     const { context, timeline } = makeTimeline();
     const result = optimizeTimeline(timeline, { tasks: context.tasks });

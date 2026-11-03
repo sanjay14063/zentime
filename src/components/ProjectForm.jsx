@@ -1,16 +1,20 @@
 import React, { useState, useEffect } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { HiX } from 'react-icons/hi';
+import { backdropMotion, modalMotion } from '../ui/motionPresets';
 import './ProjectForm.css';
 
 const ProjectForm = ({ project, onSave, onCancel }) => {
   const [formData, setFormData] = useState({
     name: '',
     description: '',
-    color: '#6a82fb'
+    color: '#6a82fb',
   });
+  const [error, setError] = useState('');
 
   const colorOptions = [
-    '#6a82fb', '#8d70fe', '#4CAF50', '#FF9800', '#E91E63', 
-    '#9C27B0', '#607D8B', '#795548', '#FF5722', '#00BCD4'
+    '#6a82fb', '#8d70fe', '#4CAF50', '#FF9800', '#E91E63',
+    '#9C27B0', '#607D8B', '#795548', '#FF5722', '#00BCD4',
   ];
 
   useEffect(() => {
@@ -18,45 +22,60 @@ const ProjectForm = ({ project, onSave, onCancel }) => {
       setFormData({
         name: project.name || '',
         description: project.description || '',
-        color: project.color || '#6a82fb'
+        color: project.color || '#6a82fb',
       });
     }
   }, [project]);
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
-    setFormData(prev => ({
+    setFormData((prev) => ({
       ...prev,
-      [name]: value
+      [name]: value,
     }));
+    if (error) setError('');
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    
+
     if (!formData.name.trim()) {
-      alert('Please enter a project name');
+      setError('Please enter a project name');
       return;
     }
 
     onSave({
       name: formData.name.trim(),
       description: formData.description.trim(),
-      color: formData.color
+      color: formData.color,
     });
   };
 
   return (
-    <div className="modal-overlay">
-      <div className="project-form-modal">
-        <div className="modal-header">
-          <h2>{project ? 'Edit Project' : 'Create New Project'}</h2>
-          <button className="close-btn" onClick={onCancel}>×</button>
-        </div>
+    <AnimatePresence>
+      <motion.div
+        {...backdropMotion}
+        onClick={onCancel}
+        className="zen-overlay"
+        style={{ zIndex: 1000 }}
+      >
+        <motion.div
+          {...modalMotion}
+          onClick={(e) => e.stopPropagation()}
+          className="zen-dialog"
+          style={{ width: 'min(100%, 500px)', maxWidth: '500px' }}
+        >
+          <header className="zen-dialog__header">
+            <h2 className="zen-dialog__title">{project ? 'Edit Project' : 'Create New Project'}</h2>
+            <button type="button" onClick={onCancel} className="btn-icon" aria-label="Close">
+              <HiX />
+            </button>
+          </header>
 
-        <form onSubmit={handleSubmit} className="project-form">
-          <div className="form-group">
-            <label htmlFor="name">Project Name *</label>
+          <form onSubmit={handleSubmit} className="zen-form">
+            {error && <p className="zen-dialog__error">{error}</p>}
+
+            <label className="zen-label" htmlFor="name">Project Name *</label>
             <input
               type="text"
               id="name"
@@ -64,12 +83,11 @@ const ProjectForm = ({ project, onSave, onCancel }) => {
               value={formData.name}
               onChange={handleInputChange}
               placeholder="Enter project name..."
+              className="zen-input"
               required
             />
-          </div>
 
-          <div className="form-group">
-            <label htmlFor="description">Description</label>
+            <label className="zen-label" htmlFor="description">Description</label>
             <textarea
               id="description"
               name="description"
@@ -77,38 +95,36 @@ const ProjectForm = ({ project, onSave, onCancel }) => {
               onChange={handleInputChange}
               placeholder="Enter project description..."
               rows="3"
+              className="zen-input"
             />
-          </div>
 
-          <div className="form-group">
-            <label>Project Color</label>
-            <div className="color-picker">
-              {colorOptions.map(color => (
+            <label className="zen-label">Project Color</label>
+            <div className="project-form__colors">
+              {colorOptions.map((color) => (
                 <button
                   key={color}
                   type="button"
-                  className={`color-option ${formData.color === color ? 'selected' : ''}`}
+                  className={`project-form__color${formData.color === color ? ' is-selected' : ''}`}
                   style={{ backgroundColor: color }}
-                  onClick={() => setFormData(prev => ({ ...prev, color }))}
+                  onClick={() => setFormData((prev) => ({ ...prev, color }))}
+                  aria-label={`Select color ${color}`}
                 />
               ))}
             </div>
-          </div>
 
-          <div className="form-actions">
-            <button type="button" onClick={onCancel} className="cancel-btn">
-              Cancel
-            </button>
-            <button type="submit" className="save-btn">
-              {project ? 'Update Project' : 'Create Project'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+            <div className="zen-dialog__actions">
+              <button type="button" onClick={onCancel} className="btn btn-secondary">
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary">
+                {project ? 'Update Project' : 'Create Project'}
+              </button>
+            </div>
+          </form>
+        </motion.div>
+      </motion.div>
+    </AnimatePresence>
   );
 };
 
 export default ProjectForm;
-
-

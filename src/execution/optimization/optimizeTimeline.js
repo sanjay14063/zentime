@@ -36,6 +36,18 @@ import { validateScheduleHardConstraints } from '../constraints/validateSchedule
  * @property {string} [currentDate] For completion-probability explanations
  */
 
+function firstValidTimeline(candidates, executionContext, commitmentReference, taskContext) {
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const check = validateScheduleHardConstraints(candidate, executionContext, {
+      commitmentReference,
+      taskContext,
+    });
+    if (check.valid) return candidate;
+  }
+  return candidates.find(Boolean) ?? null;
+}
+
 /**
  * Optimize a timeline using productivity heuristics and Expected Execution scoring.
  *
@@ -62,7 +74,7 @@ export function optimizeTimeline(timeline, options = {}) {
     maxIterations: options.maxIterations,
     minImprovement: options.minImprovement,
     executionContext: options.executionContext,
-    commitmentReference: buffered,
+    commitmentReference: baseline,
   });
 
   // Re-derive recovery from the layout the passes settled on, using the run's own
@@ -74,17 +86,12 @@ export function optimizeTimeline(timeline, options = {}) {
   );
 
   if (options.executionContext) {
-    validateScheduleHardConstraints(buffered, options.executionContext, {
-      commitmentReference: buffered,
+    outputTimeline = firstValidTimeline(
+      [outputTimeline, buffered, baseline],
+      options.executionContext,
+      baseline,
       taskContext,
-    });
-    const finalHardCheck = validateScheduleHardConstraints(outputTimeline, options.executionContext, {
-      commitmentReference: buffered,
-      taskContext,
-    });
-    if (!finalHardCheck.valid) {
-      outputTimeline = buffered;
-    }
+    ) ?? outputTimeline;
   }
 
   const finalScore = scoreTimeline(outputTimeline, baseline, taskContext, options.executionContext);

@@ -5,7 +5,7 @@
  * Post-schedule refinement is scored by Expected Execution in `optimization/`.
  */
 import { DEFAULT_SCHEDULING_CONFIG } from '../config/schedulingConfig.js';
-import { ceilToQuarterHour, snapDuration } from './utils.js';
+import { ceilToClockGrid, snapDuration } from './utils.js';
 import {
   adaptiveRecoveryBuffer,
   isMonday,
@@ -256,7 +256,7 @@ export function recoveryBufferAfter(lastEnergy, nextEnergy, taskDurationMinutes 
  * @param {string} planFromDate
  */
 export function applyDayStartOffset(windowStart, dateKey, planFromDate) {
-  return ceilToQuarterHour(windowStart + dayStartOffset(dateKey, planFromDate));
+  return ceilToClockGrid(windowStart + dayStartOffset(dateKey, planFromDate));
 }
 
 /**

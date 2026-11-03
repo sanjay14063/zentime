@@ -19,13 +19,15 @@
 
 import { ExecutionBlockType } from '../../models/ExecutionBlock.ts';
 import {
+  earnsRecoveryBreak,
   estimateFollowingUrgency,
   resolveAdaptiveRecovery,
   resolveSeparationMinutes,
+  resolveShortTransitionMinutes,
   shouldEmitRecoveryBlock,
 } from '../../config/resolveAdaptiveRecovery.js';
 import { parsePeakRanges, scoreSlotQuality, scoreTaskEnergyFit } from '../slotQuality.js';
-import { blockId } from '../utils.js';
+import { CLOCK_GRANULARITY_MINUTES, blockId, ceilToClockGrid } from '../utils.js';
 import { fillSession, sessionEnergy } from './fillSession.js';
 import { reserveLunch } from './reserveLunch.js';
 import {
@@ -47,10 +49,12 @@ import {
  * @property {FreeWindow[]} windows Free space still available
  * @property {number} accumulatedFocusMinutes Work booked today in total
  * @property {number} focusSinceRecovery Work since the last medium/long recovery
+ * @property {number} focusSinceBreak Work since the last booked recovery block of any kind
  * @property {number} deepSessionsSinceRecovery Deep bouts since the last long break
  * @property {number} sessionCount Sessions already opened today
  * @property {boolean} lunchReserved Whether a midday break was already carved out
  * @property {ExecutionBlock|null} lunchBlock Pending lunch break, if reserved
+ * @property {number|null} lastBlockedUntil End of the last session footprint
  */
 
 /**
@@ -62,10 +66,12 @@ export function createDayPlanState(windows) {
     windows: windows.map((w) => ({ ...w })),
     accumulatedFocusMinutes: 0,
     focusSinceRecovery: 0,
+    focusSinceBreak: 0,
     deepSessionsSinceRecovery: 0,
     sessionCount: 0,
     lunchReserved: false,
     lunchBlock: null,
+    lastBlockedUntil: null,
   };
 }
 
@@ -216,7 +222,6 @@ export function candidateSessionStarts({ window, config, peakRanges, minSpanMinu
  * @param {Array<{ startMinutes: number, endMinutes: number }>} params.peakRanges
  * @param {number} params.remainingCapacity
  * @param {boolean} params.relaxEnergy
- * @param {boolean} [params.windowFillMode] Size sessions from window geometry, not budget cap alone
  * @param {boolean} [params.skipKindBudgets] Ignore deep/admin sub-budget gates
  * @param {string} params.dateKey
  * @param {number} [params.dayPlannedMinutes=0]
@@ -239,13 +244,13 @@ export function selectSessionSlot({
   peakRanges,
   remainingCapacity,
   relaxEnergy,
-  windowFillMode = false,
   skipKindBudgets = false,
   dateKey,
   dayPlannedMinutes = 0,
   dayTargetMinutes = 0,
   remainingDeepCapacity,
   remainingAdminCapacity,
+  lastBlockedUntil = null,
 }) {
   if (windows.length === 0 || pool.length === 0) return null;
 
@@ -254,6 +259,19 @@ export function selectSessionSlot({
   const longestKindMinutes = Math.max(
     ...config.session.order.map((name) => config.session.kinds[name].maxMinutes)
   );
+
+  // The day's first session has no previous session to stay close to, so it is
+  // anchored to the earliest feasible start instead. Measured once across all
+  // windows so every candidate (whatever its kind) pays the same per-hour rate.
+  const sel = config.session.startSelection;
+  const step = Math.max(CLOCK_GRANULARITY_MINUTES, config.fill.granularityMinutes || CLOCK_GRANULARITY_MINUTES);
+  const firstSessionAnchor = lastBlockedUntil == null
+    ? windows
+      .filter((w) => w.endMinutes - w.startMinutes >= config.fill.minTaskMinutes)
+      .reduce((min, w) => Math.min(min, ceilToClockGrid(w.startMinutes, step)), Infinity)
+    : null;
+  const delayPenaltyPerHour = Math.max(0, sel.delayPenaltyPerHour ?? 0);
+  const maxDelayPenalty = sel.maxDelayPenalty ?? Infinity;
 
   /** @type {any} */
   let best = null;
@@ -266,9 +284,7 @@ export function selectSessionSlot({
       minSpanMinutes: config.fill.minTaskMinutes,
     })) {
       const windowSpan = window.endMinutes - startMinutes;
-      const availableMinutes = windowFillMode
-        ? windowSpan
-        : Math.min(windowSpan, remainingCapacity);
+      const availableMinutes = Math.min(windowSpan, remainingCapacity);
       if (availableMinutes < config.fill.minTaskMinutes) continue;
 
       const gatingQuality = scoreSlotQuality(
@@ -317,14 +333,42 @@ export function selectSessionSlot({
         dayPlannedMinutes,
         dayTargetMinutes,
         otherWindowsMinutes,
+        windowEndsDay: !windows.some((w) => w.startMinutes >= window.endMinutes),
       });
 
       const windowMinutes = window.endMinutes - window.startMinutes;
       const utilizationBonus = windowMinutes > 0
         ? (choice.fill.minutes / windowMinutes) * 8
         : 0;
-      const adjustedTotal = placement.total + utilizationBonus;
-
+      const interiorWarn = config.day.interiorGapWarnMinutes ?? 45;
+      const nearPrevious = lastBlockedUntil != null
+        && startMinutes >= lastBlockedUntil - config.fill.granularityMinutes
+        && startMinutes - lastBlockedUntil <= config.recovery.micro.maxMinutes;
+      // `lastBlockedUntil` already includes the break or transition the previous
+      // session earned. A flat bonus across the whole micro band let the next
+      // session open up to 15 minutes late, and the recovery sync then labelled
+      // break + slack as a 25–30 minute "Recovery". Decaying one point per
+      // minute keeps the bonus decisive but makes the flush start win.
+      const continuationBonus = nearPrevious
+        ? 52 - Math.abs(startMinutes - lastBlockedUntil)
+        : 0;
+      const delayPenalty = firstSessionAnchor != null && Number.isFinite(firstSessionAnchor)
+        ? Math.min(maxDelayPenalty, (Math.max(0, startMinutes - firstSessionAnchor) / 60) * delayPenaltyPerHour)
+        : 0;
+      const isolatedBeforeGap = lastBlockedUntil != null && startMinutes < lastBlockedUntil
+        ? lastBlockedUntil - (startMinutes + choice.fill.minutes)
+        : 0;
+      const isolatedBeforePenalty = isolatedBeforeGap > interiorWarn
+        ? Math.min(60, isolatedBeforeGap / 5)
+        : 0;
+      const splitFromAnchor = lastBlockedUntil != null && startMinutes > lastBlockedUntil
+        ? startMinutes - lastBlockedUntil
+        : 0;
+      const splitPenalty = splitFromAnchor > interiorWarn
+        ? Math.min(55, splitFromAnchor / 4)
+        : 0;
+      const adjustedTotal = placement.total + utilizationBonus + continuationBonus
+        - isolatedBeforePenalty - splitPenalty - delayPenalty;
       if (
         !best
         || adjustedTotal > best.score + 0.5
@@ -487,8 +531,40 @@ export function planDaySessions({
       remainingAdminCapacity: capacityModel
         ? capacityModel.remainingAdminCapacityMinutes - localAdminUsed
         : undefined,
+      lastBlockedUntil: dayState.lastBlockedUntil,
     });
-    if (!slot) break;
+    if (!slot) {
+      if (Array.isArray(context.schedulingTrace)) {
+        context.schedulingTrace.push({
+          type: 'no_slot',
+          dateKey,
+          remainingCapacity,
+          windows: dayState.windows.map((window) => ({
+            startMinutes: window.startMinutes,
+            endMinutes: window.endMinutes,
+            minutes: window.endMinutes - window.startMinutes,
+          })),
+          candidates: pool.map((segment) => ({
+            taskId: segment.task.id,
+            duration: segment.duration,
+            energy: segment.energy,
+          })),
+          reason: pool.length === 0 ? 'empty_pool' : 'no_feasible_session',
+        });
+      }
+      break;
+    }
+
+    if (Array.isArray(context.schedulingTrace)) {
+      context.schedulingTrace.push({
+        type: 'placed_session',
+        dateKey,
+        startMinutes: slot.startMinutes,
+        minutes: slot.choice.fill.minutes,
+        kind: slot.choice.name,
+        taskIds: slot.choice.fill.segments.map((segment) => segment.task.id),
+      });
+    }
 
     const window = dayState.windows[slot.windowIndex];
     const sessionStart = slot.startMinutes;
@@ -594,7 +670,15 @@ export function planDaySessions({
       dateKey,
     });
 
-    const worthBooking = shouldEmitRecoveryBlock({
+    dayState.focusSinceBreak += fill.minutes;
+    const earnedBreak = earnsRecoveryBreak({
+      config,
+      sessionMinutes: fill.minutes,
+      focusSinceBreakMinutes: dayState.focusSinceBreak,
+      recoveryKind: recovery.kind,
+    });
+
+    const worthBooking = earnedBreak && shouldEmitRecoveryBlock({
       config,
       recovery,
       roomAfterMinutes: roomAfter,
@@ -602,10 +686,12 @@ export function planDaySessions({
       hasFollowingWork: poolAfter.length > 0,
     });
 
-    const separation = resolveSeparationMinutes(config, {
-      recoveryKind: worthBooking ? recovery.kind : 'micro',
-      recoveryMinutes: worthBooking ? recovery.minutes : undefined,
-    });
+    const separation = earnedBreak
+      ? resolveSeparationMinutes(config, {
+        recoveryKind: worthBooking ? recovery.kind : 'micro',
+        recoveryMinutes: worthBooking ? recovery.minutes : undefined,
+      })
+      : resolveShortTransitionMinutes(config);
     let blockedUntil = sessionEnd + separation;
 
     if (worthBooking) {
@@ -635,9 +721,11 @@ export function planDaySessions({
         dayState.deepSessionsSinceRecovery = 0;
         dayState.focusSinceRecovery = 0;
       }
+      dayState.focusSinceBreak = 0;
       blockedUntil = sessionEnd + recovery.minutes;
     }
 
+    dayState.lastBlockedUntil = blockedUntil;
     dayState.windows = [
       ...dayState.windows.slice(0, slot.windowIndex),
       ...splitWindow(window, sessionStart - separation, blockedUntil, config),

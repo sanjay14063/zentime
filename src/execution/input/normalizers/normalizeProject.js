@@ -1,3 +1,11 @@
+import {
+  normalizePreferredWorkingTimes,
+  normalizeProjectPriority,
+  normalizeSchedulingPreference,
+  normalizeWeeklyTimeTargetMinutes,
+} from '../../../services/projectModel.js';
+import { normalizeProjectColor } from '../../../services/projectColor.js';
+
 /**
  * @typedef {import('../../models/ExecutionProject.ts').ExecutionProject} ExecutionProject
  */
@@ -20,5 +28,12 @@ export function normalizeExecutionProject(raw = {}) {
     name: String(raw.name ?? raw.title ?? 'Untitled project'),
     executionMode: mode === 'sequential' ? 'sequential' : 'independent',
     taskIds,
+    priority: normalizeProjectPriority(raw.priority),
+    deadline: raw.deadline ? String(raw.deadline) : null,
+    weeklyTimeTargetMinutes: normalizeWeeklyTimeTargetMinutes(raw.weeklyTimeTargetMinutes),
+    preferredWorkingTimes: normalizePreferredWorkingTimes(raw.preferredWorkingTimes),
+    schedulingPreference: normalizeSchedulingPreference(raw.schedulingPreference),
+    archived: raw.archived === true,
+    color: normalizeProjectColor(raw.color),
   };
 }

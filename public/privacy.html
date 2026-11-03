@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ZenTime Privacy Policy</title>
+  <meta name="description" content="How the ZenTime productivity app collects, uses and protects your data." />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
 
   <style>
     * {
@@ -91,48 +93,157 @@
     <h1>Privacy Policy</h1>
 
     <div class="subtitle">
-      Last updated: May 2026
+      Last updated: September 2, 2026
     </div>
 
     <p>
-      ZenTime is an execution-focused productivity application designed to help
-      users manage tasks, schedules, focus sessions, commitments, and daily
-      planning workflows.
-    </p>
-
-    <h2>Information We Store</h2>
-
-    <p>
-      ZenTime may store productivity-related information including tasks,
-      projects, commitments, schedules, preferences, Pomodoro statistics,
-      and planning data in order to provide core app functionality.
-    </p>
-
-    <h2>Google Calendar Access</h2>
-
-    <p>
-      If users choose to connect Google Calendar, ZenTime only accesses calendar
-      data necessary to support scheduling, timetable generation, and planning
-      features.
-    </p>
-
-    <p>
-      ZenTime does not sell personal data or calendar data to third parties.
+      ZenTime is a productivity and scheduling application that helps users
+      manage tasks, commitments, focus sessions, and daily planning. This
+      Privacy Policy describes how ZenTime collects, uses, and stores
+      information, including Google account and Google Calendar data.
     </p>
 
     <h2>Authentication</h2>
 
     <p>
-      Users may authenticate using Google Sign-In or email/password login.
-      Authentication is handled securely through Firebase Authentication.
+      ZenTime currently authenticates users with Google Sign-In, provided by
+      Firebase Authentication. When you sign in, Google shares with ZenTime
+      the identity information needed to create and maintain your ZenTime
+      account (such as your Google user identifier, name, email address, and
+      profile photo, as returned by Google Sign-In).
     </p>
 
-    <h2>Data Usage</h2>
+    <p>
+      ZenTime does not currently offer email-and-password authentication.
+      Sign-in does not request access to Gmail, Google Drive, Contacts, or
+      other Google products beyond the Google Sign-In identity used to
+      authenticate you.
+    </p>
+
+    <h2>Information We Store</h2>
 
     <p>
-      User data is used strictly to provide and improve ZenTime functionality,
-      including intelligent task prioritization, scheduling, focus tracking,
-      and productivity insights.
+      To operate the product, ZenTime stores productivity-related information
+      in Firebase (including Cloud Firestore). This may include tasks,
+      projects, commitments, schedules, preferences, Pomodoro statistics,
+      planning data, and—if you connect Google Calendar—imported calendar
+      event data as described below.
+    </p>
+
+    <h2>Data Security</h2>
+
+    <p>
+    ZenTime takes reasonable technical and organizational measures to protect
+    user information from unauthorized access, alteration, disclosure, or
+    destruction. User authentication is provided through Firebase
+    Authentication, and ZenTime does not store users' Google passwords.
+    </p>
+
+    <p>
+    User productivity data and imported Google Calendar data are stored using
+    Firebase services, including Cloud Firestore. Access to stored user data is
+    restricted through authentication and server-side Firestore security rules,
+    which are designed to prevent one user's stored data from being accessed by
+    another user. ZenTime's production application and data communications are
+    served over HTTPS, providing encryption in transit.
+    </p>
+
+    <p>
+    ZenTime uses Google's and Firebase's authentication mechanisms for Google
+    Sign-In and does not create or store Google account passwords. OAuth access
+    tokens used to provide an explicitly requested calendar connection are
+    handled by the application's authentication and calendar-integration
+    flows and are not stored as user productivity data in Firestore. ZenTime
+    does not store Google OAuth client secrets in Firestore.
+    </p>
+
+    <p>
+    ZenTime requests only the permissions necessary for the calendar
+    functionality described in this policy. Google Calendar access is
+    read-only, and ZenTime does not create, modify, move, or delete Google
+    Calendar events.
+    </p>
+
+    <p>
+    While ZenTime uses reasonable safeguards to protect stored information, no
+    method of transmission or electronic storage can be guaranteed to be
+    completely secure. ZenTime will take appropriate steps to investigate and
+    mitigate any security incident affecting user data and will provide any
+    notifications required by applicable law.
+    </p>
+
+
+    <h2>Google Calendar Integration</h2>
+
+    <p>
+      Google Calendar integration is optional and is started only when you
+      choose to connect Calendar in ZenTime. Until you connect Calendar,
+      ZenTime does not access your Google Calendar data.
+    </p>
+
+    <p>
+      When you connect Calendar, ZenTime requests only the following Google
+      OAuth scope:
+    </p>
+
+    <p>
+      https://www.googleapis.com/auth/calendar.readonly
+    </p>
+
+    <p>
+      This scope provides read-only access to calendars you can access. It
+      does not allow ZenTime to create, edit, move, or delete Google Calendar
+      events. ZenTime does not write to Google Calendar.
+    </p>
+
+    <p>
+      ZenTime uses this access to read your primary calendar and its events.
+      The current implementation imports only timed events that have dateTime
+      start and end values. All-day events that use date-only values are not
+      imported.
+    </p>
+
+    <p>
+      Imported event data is copied into ZenTime’s Firestore database so the
+      application can display those events and schedule around them. ZenTime
+      uses Google Calendar data only to provide user-facing productivity and
+      scheduling features: timetable generation, planning, scheduling, and
+      conflict management. Calendar data is not used for advertising.
+    </p>
+
+    <p>
+      ZenTime does not sell Google user data or calendar data. ZenTime does
+      not share calendar data with third parties for advertising or other
+      unrelated purposes. Calendar data is processed by Google (as the
+      identity and Calendar provider) and by Firebase (as ZenTime’s
+      infrastructure for authentication and storage) solely to provide the
+      ZenTime service to you.
+    </p>
+
+    <p>
+      You can disconnect the Google Calendar integration in ZenTime. After
+      you disconnect, ZenTime stops using Google Calendar access for your
+      account and removes imported Calendar events from ZenTime according to
+      the in-app disconnect flow.
+    </p>
+
+    <h2>How We Use Data</h2>
+
+    <p>
+      User data, including any imported Google Calendar events, is used only
+      to provide and operate ZenTime’s productivity and scheduling
+      functionality: displaying your timetable, generating plans, scheduling
+      work around existing events, and helping you manage conflicts. ZenTime
+      does not use Google Calendar data for advertising.
+    </p>
+
+    <h2>Account and Data Deletion</h2>
+
+    <p>
+      You may request deletion of your ZenTime account and associated data,
+      including imported Calendar data stored in ZenTime, by contacting the
+      support email below. We will process deletion requests using that
+      contact channel.
     </p>
 
     <h2>Contact</h2>

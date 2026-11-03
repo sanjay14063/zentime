@@ -1,5 +1,6 @@
 import { ExecutionBlockType } from '../../models/ExecutionBlock.ts';
 import { horizonDateKeys } from '../utils.js';
+import { syncRecoveryBlocks } from '../../optimization/recoverySync.js';
 
 /** @typedef {import('../../models/ExecutionContext.ts').ExecutionContext} ExecutionContext */
 /** @typedef {import('../../models/ExecutionBlock.ts').ExecutionBlock} ExecutionBlock */
@@ -27,11 +28,11 @@ export function generateExecutionBlocks(context, state, options = {}) {
   const horizonDays = options.horizonDays ?? 7;
   const dateKeys = horizonDateKeys(context.planFromDate, horizonDays);
 
-  const allBlocks = [
+  const allBlocks = syncRecoveryBlocks([
     ...state.commitmentBlocks,
     ...state.taskBlocks,
     ...(state.recoveryBlocks ?? []),
-  ].sort((a, b) => {
+  ], context.schedulingConfig).sort((a, b) => {
     const dateDiff = a.dateKey.localeCompare(b.dateKey);
     if (dateDiff !== 0) return dateDiff;
     if (a.startMinutes !== b.startMinutes) return a.startMinutes - b.startMinutes;

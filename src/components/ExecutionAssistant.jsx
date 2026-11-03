@@ -20,7 +20,7 @@ import './ExecutionAssistant.css';
 export default function ExecutionAssistant() {
   const navigate = useNavigate();
   const { state } = useAppState();
-  const { blockAwareness, getTaskById, currentTask, nextTask } = useExecution();
+  const { blockAwareness, getTaskById } = useExecution();
   const {
     startFocusSession,
     startPomodoroForTaskAndOpen,
@@ -96,10 +96,10 @@ export default function ExecutionAssistant() {
       <motion.aside
         key={prompt.blockKey + prompt.type}
         className="execution-assistant"
-        initial={{ opacity: 0, y: 16, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 8, scale: 0.98 }}
-        transition={{ duration: 0.2 }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.15 }}
         aria-live="polite"
       >
         <button type="button" className="execution-assistant__close" onClick={handleDismiss} aria-label="Dismiss">
@@ -131,17 +131,6 @@ export default function ExecutionAssistant() {
             <div className="execution-assistant__meta">{prompt.minutesLate} min past scheduled start</div>
           </>
         )}
-
-        <div className="execution-assistant__timeline">
-          {currentTask && <span>Now: {currentTask.title}</span>}
-          {nextTask && nextTask.id !== task.id && <span>Next: {nextTask.title}</span>}
-          {blockAwareness?.upcomingBreak?.title && (
-            <span>Break: {blockAwareness.upcomingBreak.title}</span>
-          )}
-          {blockAwareness?.upcomingCommitment?.title && (
-            <span>Commitment: {blockAwareness.upcomingCommitment.title}</span>
-          )}
-        </div>
 
         <div className="execution-assistant__actions">
           {prompt.type !== 'upcoming' && (

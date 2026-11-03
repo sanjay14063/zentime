@@ -1,0 +1,180 @@
+.project-color-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--project-accent, currentColor);
+}
+
+.project-color-dot--md {
+  width: 10px;
+  height: 10px;
+}
+
+.project-icon-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  font-size: 16px;
+  line-height: 1;
+  background: var(--project-accent-bg, var(--surface-inset, var(--tertiary-bg)));
+  border: 1px solid var(--project-accent-border, var(--border-color));
+}
+
+.project-icon-badge--lg {
+  width: 40px;
+  height: 40px;
+  font-size: 18px;
+}
+
+.project-color-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  color: inherit;
+}
+
+.project-color-label__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-header-accent {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+
+.project-header-accent__bar {
+  width: 4px;
+  border-radius: var(--radius-full);
+  align-self: stretch;
+  min-height: 36px;
+  background: var(--project-accent);
+  flex-shrink: 0;
+}
+
+.project-header-accent__content {
+  min-width: 0;
+  flex: 1;
+}
+
+.project-nav-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1;
+  background: var(--project-accent-bg, transparent);
+  border: 1px solid var(--project-accent-border, transparent);
+}
+
+.project-nav-indicator--dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  background: var(--project-accent);
+  border: none;
+}
+
+.zen-project-nav__item--colored {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.zen-project-nav__item--colored.zen-project-nav__item--active {
+  background: var(--project-accent-bg, var(--primary-tint));
+  border-color: var(--project-accent-border, var(--primary-tint-border));
+}
+
+.zen-task-row__project {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.project-card-accent {
+  border-left: 3px solid var(--project-accent);
+  padding-left: calc(var(--spacing-4) - 1px);
+}
+
+/* Shared project task surfaces — Timetable blocks + Today's Plan cards */
+.calendar-grid__block--project-colored,
+.timeline-session__card--project-colored {
+  background: var(--project-accent-surface) !important;
+  border: 1px solid var(--project-accent-border-color) !important;
+  border-left: 4px solid var(--project-accent) !important;
+  color: var(--text-color-dark);
+}
+
+.calendar-grid__block--project-colored.calendar-grid__block--generated {
+  border-style: solid !important;
+}
+
+.calendar-grid__block--project-colored .calendar-grid__block-title,
+.calendar-grid__block--project-colored .calendar-grid__block-time,
+.timeline-session__card--project-colored .timeline-session__task,
+.timeline-session__card--project-colored .timeline-session__meta {
+  color: var(--text-color-dark);
+  opacity: 1;
+}
+
+.calendar-grid__block--project-colored .calendar-grid__block-label {
+  color: var(--text-muted);
+  opacity: 0.75;
+}
+
+.timeline-session--project-colored .timeline-session__dot {
+  background: var(--project-accent);
+}
+
+.timeline-session--project-colored.timeline-session--active .timeline-session__card {
+  border-color: var(--project-accent-border-color);
+  background: linear-gradient(
+    90deg,
+    var(--project-accent-surface-active) 0%,
+    var(--project-accent-surface) 30%
+  ) !important;
+  box-shadow:
+    0 0 0 1px var(--project-accent-ring),
+    var(--shadow-md);
+}
+
+.timeline-session--project-colored.timeline-session--active .timeline-session__card::before {
+  background: var(--project-accent);
+}
+
+.timeline-session--project-colored.timeline-session--active .timeline-session__dot {
+  box-shadow: 0 0 0 4px var(--project-accent-ring);
+  transform: scale(1.1);
+}
+
+.timeline-session--project-colored.timeline-session--active .timeline-session__time {
+  color: var(--project-accent);
+}
+
+.timeline-session--project-colored.timeline-session--next .timeline-session__dot {
+  box-shadow: 0 0 0 3px var(--project-accent-ring);
+}
+
+.timeline-session--project-colored.timeline-session--completed .timeline-session__card {
+  background: var(--project-accent-surface-muted) !important;
+}
+
+.timeline-session--project-colored.timeline-session--blocked .timeline-session__card {
+  border-left-color: var(--project-accent);
+}

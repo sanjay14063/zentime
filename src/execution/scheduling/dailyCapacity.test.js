@@ -75,7 +75,7 @@ describe('Daily Capacity Model', () => {
       config: DEFAULT_SCHEDULING_CONFIG,
     });
 
-    expect(recovery).toBeGreaterThanOrEqual(DEFAULT_SCHEDULING_CONFIG.lunch.targetMinutes);
+    expect(recovery).toBeGreaterThanOrEqual(DEFAULT_SCHEDULING_CONFIG.recovery.micro.minMinutes);
   });
 
   it('penalizes execution probability when overloaded past target', () => {

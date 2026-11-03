@@ -117,6 +117,19 @@ export function formatBlockDuration(minutes) {
 }
 
 /**
+ * Duration from the block's actual start/end, never a stored duration field.
+ *
+ * @param {Record<string, unknown>|null|undefined} block
+ * @returns {number}
+ */
+export function blockDurationMinutes(block) {
+  if (!block) return 0;
+  const { start, end } = getBlockTimes(block);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
+  return Math.max(0, end - start);
+}
+
+/**
  * Size tier from rendered pixel height (which comes from time span).
  *
  * @param {number} heightPx

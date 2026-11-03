@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { popoverMotion } from '../ui/motionPresets';
 
 const ConfirmPopover = ({
   open,
@@ -30,9 +31,11 @@ const ConfirmPopover = ({
     };
     window.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', onClick);
+    document.addEventListener('touchstart', onClick, { passive: true });
     return () => {
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('mousedown', onClick);
+      document.removeEventListener('touchstart', onClick);
     };
   }, [open, onCancel, anchorRef]);
 
@@ -41,9 +44,7 @@ const ConfirmPopover = ({
       {open && (
         <motion.div
           ref={popoverRef}
-          initial={{ opacity: 0, y: 4, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 4, scale: 0.98 }}
+          {...popoverMotion}
           className="zen-confirm-popover"
           role="dialog"
           aria-labelledby="confirm-popover-title"
@@ -59,12 +60,12 @@ const ConfirmPopover = ({
           </p>
           {message && <p className="zen-confirm-popover__message">{message}</p>}
           <div className="zen-confirm-popover__actions">
-            <button type="button" className="zen-btn zen-btn--ghost zen-btn--sm" onClick={onCancel}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>
               {cancelLabel}
             </button>
             <button
               type="button"
-              className="zen-btn zen-btn--danger zen-btn--sm"
+              className="btn btn-danger btn-sm"
               onClick={onConfirm}
               disabled={busy}
             >

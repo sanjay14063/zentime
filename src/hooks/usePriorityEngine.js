@@ -13,6 +13,10 @@ import { db, auth } from '../firebase/config';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { normalizeTaskFromDb, TASK_STATUS } from '../services/normalization';
+import { normalizeProjectFromDb } from '../services/projectModel';
+import { parseSessionDate } from '../services/focusSessionRecord';
+
+const EMPTY_SESSION_HISTORY = { sessions: [], loaded: false, fromCache: true };
 
 const tasksSignature = (tasks) =>
   tasks
@@ -25,7 +29,9 @@ const tasksSignature = (tasks) =>
 const projectsSignature = (projects) => {
   if (!(projects instanceof Map)) return '';
   return [...projects.entries()]
-    .map(([id, p]) => `${id}:${p.executionMode || 'independent'}:${p.name || ''}`)
+    .map(([id, p]) =>
+      `${id}:${p.executionMode || 'independent'}:${p.name || ''}:${p.priority || 'medium'}:${p.deadline || ''}:${p.archived ? 1 : 0}:${p.schedulingPreference || 'flexible'}`
+    )
     .sort()
     .join('|');
 };
@@ -40,6 +46,8 @@ export const usePriorityEngine = (options = {}) => {
   const [tasks, setTasks] = useState(providedTasks || []);
   const [projects, setProjects] = useState(new Map());
   const [recentSessions, setRecentSessions] = useState([]);
+  /** Every session row from the same listener; `recentSessions` is its last-7-days slice. */
+  const [sessionHistory, setSessionHistory] = useState(EMPTY_SESSION_HISTORY);
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(!providedTasks);
 
@@ -63,13 +71,15 @@ export const usePriorityEngine = (options = {}) => {
   }, [providedSignature, hasProvidedTasks]);
 
   useEffect(() => {
-    if (!currentUser) {
-      if (!hasProvidedTasks) {
-        setTasks([]);
-        setLoading(true);
-      }
-      setProjects(new Map());
-      setRecentSessions([]);
+    const uid = currentUser?.uid;
+    if (!hasProvidedTasks) {
+      setTasks([]);
+      setLoading(Boolean(uid));
+    }
+    setProjects(new Map());
+    setRecentSessions([]);
+    setSessionHistory(EMPTY_SESSION_HISTORY);
+    if (!uid) {
       return undefined;
     }
 
@@ -79,11 +89,11 @@ export const usePriorityEngine = (options = {}) => {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'projects'), where('userId', '==', currentUser.uid)),
+        query(collection(db, 'projects'), where('userId', '==', uid)),
         (snapshot) => {
           const projectsMap = new Map();
           snapshot.docs.forEach((d) => {
-            projectsMap.set(d.id, { id: d.id, ...d.data() });
+            projectsMap.set(d.id, normalizeProjectFromDb({ id: d.id, ...d.data() }));
           });
           setProjects(projectsMap);
         }
@@ -92,11 +102,17 @@ export const usePriorityEngine = (options = {}) => {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'pomodoro_sessions'), where('userId', '==', currentUser.uid)),
+        query(collection(db, 'pomodoro_sessions'), where('userId', '==', uid)),
         (snapshot) => {
-          const recent = snapshot.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .filter((session) => new Date(session.createdAt) >= sevenDaysAgo);
+          const all = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+          setSessionHistory({ sessions: all, loaded: true, fromCache: snapshot.metadata.fromCache });
+          const recent = all
+            .filter((session) => {
+              const date = parseSessionDate(session.createdAt)
+                || parseSessionDate(session.completedAt)
+                || parseSessionDate(session.startedAt);
+              return date && date >= sevenDaysAgo;
+            });
           setRecentSessions(recent);
         }
       )
@@ -105,7 +121,7 @@ export const usePriorityEngine = (options = {}) => {
     if (!hasProvidedTasks) {
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'tasks'), where('userId', '==', currentUser.uid)),
+          query(collection(db, 'tasks'), where('userId', '==', uid)),
           (snapshot) => {
             setTasks(
               snapshot.docs.map((doc) =>
@@ -119,7 +135,7 @@ export const usePriorityEngine = (options = {}) => {
     }
 
     return () => unsubs.forEach((u) => u());
-  }, [currentUser, hasProvidedTasks]);
+  }, [currentUser?.uid, hasProvidedTasks]);
 
   const taskSig = useMemo(() => tasksSignature(tasks), [tasks]);
   const projectSig = useMemo(() => projectsSignature(projects), [projects]);
@@ -135,7 +151,7 @@ export const usePriorityEngine = (options = {}) => {
     }
 
     const incomplete = tasks.filter(
-      (t) => t.status !== TASK_STATUS.COMPLETED && !t.completed
+      (t) => !t.deleted && t.status !== TASK_STATUS.COMPLETED && !t.completed
     );
     const blockingMeta = computeProjectBlocking(incomplete, projectsMap);
 
@@ -157,7 +173,7 @@ export const usePriorityEngine = (options = {}) => {
   const nextTask = useMemo(() => {
     if (loading || !enrichedTasks.length) return null;
     const incomplete = enrichedTasks.filter(
-      (t) => t.status !== TASK_STATUS.COMPLETED && !t.completed
+      (t) => !t.deleted && t.status !== TASK_STATUS.COMPLETED && !t.completed
     );
     return getNextBestTask(incomplete, context);
   }, [enrichedTasks, context, loading]);
@@ -168,7 +184,7 @@ export const usePriorityEngine = (options = {}) => {
     if (loading || !enrichedTasks.length) return [];
 
     const incomplete = enrichedTasks.filter(
-      (t) => t.status !== TASK_STATUS.COMPLETED && !t.completed
+      (t) => !t.deleted && t.status !== TASK_STATUS.COMPLETED && !t.completed
     );
 
     return incomplete
@@ -198,6 +214,7 @@ export const usePriorityEngine = (options = {}) => {
     tasks: enrichedTasks,
     projects,
     recentSessions,
+    sessionHistory,
     context,
   };
 };

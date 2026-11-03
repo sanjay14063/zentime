@@ -1,261 +1,94 @@
-import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { collection, addDoc } from 'firebase/firestore';
-import { auth, db } from '../firebase/config';
-import { playSound, SOUND_EVENTS, attachClickSounds } from '../services/soundEngine';
+import { auth } from '../firebase/config';
+import { playSound, SOUND_EVENTS, attachClickSounds, unlockAudio, startSessionAudioKeepAlive, stopSessionAudioKeepAlive, requestTimerAlertPermission, notifyTimerComplete } from '../services/soundEngine';
+import { currentAuthUid, readUserScopedItem, writeUserScopedItem } from '../services/authSession';
+import {
+  trackFocusSessionStarted,
+  trackFocusSessionCompleted,
+  shouldEmitFocusSessionStart,
+  shouldEmitFocusSessionComplete,
+} from '../services/analytics';
+import { persistFocusSessionRecord } from '../services/focusSessionStore';
+import { FOCUS_SESSION_PHASE, FOCUS_SESSION_STATUS, shouldPersistSessionOutcome } from '../services/focusSessionRecord';
+import {
+  computeElapsedMs,
+  computeRemainingMs,
+  createIdlePomodoroState,
+  derivePomodoroClock,
+  hydratePomodoroState,
+  POMODORO_PHASE,
+  POMODORO_STATUS,
+  reducePomodoroState,
+  serializePomodoroState,
+} from '../services/pomodoroTimer';
 
 const STORAGE_KEY = 'zentime_pomodoro_state';
+const HANDLED_OUTCOMES_KEY = 'zentime_pomodoro_handled_outcomes';
+export const SESSION_OUTCOME_EVENT = 'zentime:session-outcome';
 
-const defaultSettings = {
-  focusDuration: 25 * 60,
-  shortBreakDuration: 5 * 60,
-  longBreakDuration: 15 * 60,
-  longBreakInterval: 4,
-  autoStartBreaks: false,
-  autoStartPomodoros: false,
-  soundEnabled: true,
-  soundVolume: 0.4,
-  soundTheme: 'moderate',
-};
-
-const getSessionDuration = (sessionType, settings) => {
-  switch (sessionType) {
-    case 'shortBreak':
-      return settings.shortBreakDuration;
-    case 'longBreak':
-      return settings.longBreakDuration;
-    case 'focus':
-    default:
-      return settings.focusDuration;
+const readHandledOutcomeIds = (uid) => {
+  try {
+    const raw = readUserScopedItem(HANDLED_OUTCOMES_KEY, uid);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
   }
 };
 
-const getNextSessionType = (sessionType, sessionCount, settings) => {
-  if (sessionType === 'focus') {
-    const nextCount = sessionCount + 1;
-    return nextCount % settings.longBreakInterval === 0 ? 'longBreak' : 'shortBreak';
-  }
-  return 'focus';
+const writeHandledOutcomeIds = (uid, ids) => {
+  writeUserScopedItem(HANDLED_OUTCOMES_KEY, JSON.stringify([...ids].slice(-80)), uid);
 };
 
-const clampSeconds = (value) => Math.max(0, Math.floor(Number(value) || 0));
-
-const shallowEqual = (a = {}, b = {}) => {
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
-  return keysA.every((key) => a[key] === b[key]);
-};
-
-const createInitialState = () => {
-  if (typeof window === 'undefined') {
-    return {
-      isRunning: false,
-      currentSessionType: 'focus',
-      timeRemaining: defaultSettings.focusDuration,
-      sessionCount: 0,
-      settings: defaultSettings,
-      sessionStartedAt: null,
-      lastCompletedSession: null,
-    };
+const createInitialState = (uid = currentAuthUid(), now = Date.now()) => {
+  if (typeof window === 'undefined' || !uid) {
+    return createIdlePomodoroState();
   }
 
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readUserScopedItem(STORAGE_KEY, uid);
     if (!raw) {
-      return {
-        isRunning: false,
-        currentSessionType: 'focus',
-        timeRemaining: defaultSettings.focusDuration,
-        sessionCount: 0,
-        settings: defaultSettings,
-        sessionStartedAt: null,
-        lastCompletedSession: null,
-      };
+      return createIdlePomodoroState();
     }
-
-    const parsed = JSON.parse(raw);
-    return {
-      isRunning: !!parsed.isRunning,
-      currentSessionType: parsed.currentSessionType || 'focus',
-      timeRemaining: clampSeconds(parsed.timeRemaining ?? defaultSettings.focusDuration),
-      sessionCount: Number(parsed.sessionCount || 0),
-      settings: { ...defaultSettings, ...(parsed.settings || {}) },
-      sessionStartedAt: parsed.sessionStartedAt || null,
-      lastCompletedSession: parsed.lastCompletedSession || null,
-    };
-  } catch (error) {
-    return {
-      isRunning: false,
-      currentSessionType: 'focus',
-      timeRemaining: defaultSettings.focusDuration,
-      sessionCount: 0,
-      settings: defaultSettings,
-      sessionStartedAt: null,
-      lastCompletedSession: null,
-    };
+    return hydratePomodoroState(JSON.parse(raw), now);
+  } catch {
+    return createIdlePomodoroState();
   }
 };
 
-const initialState = createInitialState();
+function notifyIfAllowed(title, body) {
+  notifyTimerComplete(title, body);
+}
 
 const PomodoroContext = createContext(null);
 
-const reducer = (state, action) => {
-  switch (action.type) {
-    case 'HYDRATE':
-      return { ...state, ...action.payload };
-
-    case 'SET_SETTINGS': {
-      const nextSettings = { ...state.settings, ...action.payload };
-      if (shallowEqual(nextSettings, state.settings)) {
-        return state;
-      }
-      const currentDuration = getSessionDuration(state.currentSessionType, nextSettings);
-      const shouldResyncTime = !state.isRunning || action.syncTimeRemaining;
-
-      return {
-        ...state,
-        settings: nextSettings,
-        timeRemaining: shouldResyncTime ? currentDuration : state.timeRemaining,
-      };
-    }
-
-    case 'START':
-      return {
-        ...state,
-        isRunning: true,
-        timeRemaining: state.timeRemaining > 0
-          ? state.timeRemaining
-          : getSessionDuration(state.currentSessionType, state.settings),
-        sessionStartedAt: state.sessionStartedAt || Date.now(),
-        lastCompletedSession: null,
-      };
-
-    case 'QUICK_START_FOCUS':
-      return {
-        ...state,
-        isRunning: true,
-        currentSessionType: 'focus',
-        timeRemaining: action.durationSeconds || state.settings.focusDuration,
-        sessionStartedAt: Date.now(),
-        lastCompletedSession: null,
-      };
-
-    case 'PAUSE':
-      return {
-        ...state,
-        isRunning: false,
-      };
-
-    case 'RESET':
-      return {
-        ...state,
-        isRunning: false,
-        currentSessionType: 'focus',
-        timeRemaining: state.settings.focusDuration,
-        sessionCount: 0,
-        sessionStartedAt: null,
-        lastCompletedSession: null,
-      };
-
-    case 'TICK': {
-      if (!state.isRunning || state.timeRemaining <= 0) return state;
-
-      const nextRemaining = state.timeRemaining - 1;
-      if (nextRemaining > 0) {
-        return {
-          ...state,
-          timeRemaining: nextRemaining,
-        };
-      }
-
-      const completedSessionType = state.currentSessionType;
-      const completedAt = Date.now();
-      const nextCount = completedSessionType === 'focus' ? state.sessionCount + 1 : state.sessionCount;
-      const nextSessionType = getNextSessionType(completedSessionType, state.sessionCount, state.settings);
-      const nextDuration = getSessionDuration(nextSessionType, state.settings);
-      const shouldAutoStart =
-        (nextSessionType === 'focus' && state.settings.autoStartPomodoros) ||
-        (nextSessionType !== 'focus' && state.settings.autoStartBreaks);
-
-      return {
-        ...state,
-        isRunning: shouldAutoStart,
-        currentSessionType: nextSessionType,
-        timeRemaining: nextDuration,
-        sessionCount: nextCount,
-        sessionStartedAt: shouldAutoStart ? completedAt : null,
-        lastCompletedSession: {
-          sessionType: completedSessionType,
-          completedAt,
-          sessionCount: nextCount,
-        },
-      };
-    }
-
-    case 'SKIP_SESSION': {
-      const completedSessionType = state.currentSessionType;
-      const completedAt = Date.now();
-      const shouldIncrement = completedSessionType === 'focus' ? false : false;
-      const nextSessionType = getNextSessionType(completedSessionType, state.sessionCount, state.settings);
-      const nextDuration = getSessionDuration(nextSessionType, state.settings);
-
-      return {
-        ...state,
-        isRunning: false,
-        currentSessionType: nextSessionType,
-        timeRemaining: nextDuration,
-        sessionCount: shouldIncrement ? state.sessionCount + 1 : state.sessionCount,
-        sessionStartedAt: null,
-        lastCompletedSession: {
-          sessionType: completedSessionType,
-          completedAt,
-          skipped: true,
-          sessionCount: state.sessionCount,
-        },
-      };
-    }
-
-    case 'END_SESSION':
-      return {
-        ...state,
-        isRunning: false,
-        currentSessionType: 'focus',
-        timeRemaining: state.settings.focusDuration,
-        sessionStartedAt: null,
-        lastCompletedSession: state.currentSessionType === 'focus' ? {
-          sessionType: 'focus',
-          completedAt: Date.now(),
-          skipped: true,
-          sessionCount: state.sessionCount,
-        } : null,
-      };
-
-    case 'RETURN_TO_FOCUS_IDLE':
-      return {
-        ...state,
-        isRunning: false,
-        currentSessionType: 'focus',
-        timeRemaining: state.settings.focusDuration,
-        sessionStartedAt: null,
-      };
-
-    default:
-      return state;
-  }
-};
-
 export const PomodoroProvider = ({ children }) => {
-  const [state, dispatch] = useReducer(reducer, initialState);
+  const [state, dispatch] = useReducer(reducePomodoroState, undefined, () => createIdlePomodoroState());
+  const [clockMs, setClockMs] = useState(() => Date.now());
+  const [isPomodoroFocusMode, setPomodoroFocusMode] = useState(false);
   const intervalRef = useRef(null);
-  const lastNotificationRef = useRef(null);
-  const lastPersistedSessionRef = useRef(null);
+  const completeTimeoutRef = useRef(null);
+  const handledOutcomeIdsRef = useRef(new Set());
   const currentUserRef = useRef(null);
+  const hydratedUidRef = useRef(null);
+  const trackedFocusSessionIdRef = useRef(null);
+  const trackedCompleteSessionIdRef = useRef(null);
+  const skipHydratedFocusSessionIdRef = useRef(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       currentUserRef.current = user;
+      const uid = user?.uid ?? null;
+      if (hydratedUidRef.current === uid) return;
+      hydratedUidRef.current = uid;
+      handledOutcomeIdsRef.current = readHandledOutcomeIds(uid);
+      const restored = createInitialState(uid);
+      skipHydratedFocusSessionIdRef.current = restored.sessionId ?? null;
+      dispatch({ type: 'HYDRATE', payload: serializePomodoroState(restored), now: Date.now() });
+      setClockMs(Date.now());
     });
     return unsub;
   }, []);
@@ -269,20 +102,58 @@ export const PomodoroProvider = ({ children }) => {
   }, [state.settings.soundEnabled, state.settings.soundVolume, state.settings.soundTheme]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (error) {
-      // Ignore persistence failures.
+    if (state.status === POMODORO_STATUS.RUNNING && state.settings.soundEnabled) {
+      startSessionAudioKeepAlive();
+      return () => stopSessionAudioKeepAlive();
     }
+    stopSessionAudioKeepAlive();
+    return undefined;
+  }, [state.status, state.settings.soundEnabled]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const uid = currentUserRef.current?.uid;
+    if (!uid) return;
+    writeUserScopedItem(STORAGE_KEY, JSON.stringify(serializePomodoroState(state)), uid);
   }, [state]);
 
   useEffect(() => {
-    if (!state.lastCompletedSession) return;
+    if (!shouldEmitFocusSessionStart({
+      status: state.status,
+      isRunning: state.status === POMODORO_STATUS.RUNNING,
+      phase: state.phase,
+      sessionType: state.phase,
+      sessionId: state.sessionId,
+      sessionStartedAt: state.startedAt,
+      lastTrackedSessionId: trackedFocusSessionIdRef.current,
+      hydratedSessionId: skipHydratedFocusSessionIdRef.current,
+    })) {
+      if (
+        state.status === POMODORO_STATUS.RUNNING
+        && state.phase === POMODORO_PHASE.FOCUS
+        && state.sessionId
+        && skipHydratedFocusSessionIdRef.current === state.sessionId
+      ) {
+        trackedFocusSessionIdRef.current = state.sessionId;
+      }
+      return;
+    }
+    trackedFocusSessionIdRef.current = state.sessionId;
+    trackFocusSessionStarted({
+      session_type: 'focus',
+      duration_seconds: Math.round((state.activeSessionDurationMs || 0) / 1000),
+      has_task: Boolean(state.associatedTaskId),
+    });
+  }, [state.status, state.phase, state.sessionId, state.startedAt, state.activeSessionDurationMs, state.associatedTaskId]);
 
-    const completedAt = state.lastCompletedSession.completedAt;
-    if (lastNotificationRef.current === completedAt) return;
-    lastNotificationRef.current = completedAt;
+  useEffect(() => {
+    const outcome = state.lastCompletedSession;
+    if (!outcome?.sessionId) return;
+    if (handledOutcomeIdsRef.current.has(outcome.sessionId)) return;
+
+    handledOutcomeIdsRef.current.add(outcome.sessionId);
+    const uid = currentUserRef.current?.uid;
+    if (uid) writeHandledOutcomeIds(uid, handledOutcomeIdsRef.current);
 
     const soundOpts = {
       enabled: state.settings.soundEnabled,
@@ -290,57 +161,99 @@ export const PomodoroProvider = ({ children }) => {
       theme: state.settings.soundTheme,
     };
 
-    if (state.lastCompletedSession.skipped) {
-      playSound(SOUND_EVENTS.TIMER_END, soundOpts);
-    } else {
-      playSound(SOUND_EVENTS.SESSION_COMPLETE, soundOpts);
+    const isCompleted = outcome.outcome === FOCUS_SESSION_STATUS.COMPLETED && !outcome.skipped;
+    const isFocus = (outcome.phase || outcome.sessionType) === FOCUS_SESSION_PHASE.FOCUS;
+
+    if (isCompleted) {
+      playSound(isFocus ? SOUND_EVENTS.FOCUS_COMPLETE : SOUND_EVENTS.BREAK_COMPLETE, soundOpts);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(SESSION_OUTCOME_EVENT, { detail: outcome }));
+      }
+      if (isFocus) {
+        notifyIfAllowed('Focus session complete', 'Time for a short pause.');
+      } else {
+        notifyIfAllowed('Break complete', 'Ready when you are.');
+      }
     }
 
-    if (lastPersistedSessionRef.current === completedAt) return;
-    lastPersistedSessionRef.current = completedAt;
+    if (shouldEmitFocusSessionComplete({
+      outcome,
+      lastTrackedSessionId: trackedCompleteSessionIdRef.current,
+    })) {
+      trackedCompleteSessionIdRef.current = outcome.sessionId;
+      trackFocusSessionCompleted({
+        session_type: 'focus',
+        duration_seconds: Math.round((outcome.elapsedMs || 0) / 1000),
+        has_task: Boolean(outcome.associatedTaskId),
+      });
+    }
 
+    if (!shouldPersistSessionOutcome(outcome)) return;
     const user = currentUserRef.current;
     if (!user) return;
 
-    const sessionType = state.lastCompletedSession.sessionType || 'focus';
-    const durationMinutes = Math.round(
-      getSessionDuration(sessionType, state.settings) / 60
-    );
-
-    addDoc(collection(db, 'pomodoro_sessions'), {
-      userId: user.uid,
-      sessionType,
-      duration: durationMinutes,
-      completed: !state.lastCompletedSession.skipped,
-      skipped: Boolean(state.lastCompletedSession.skipped),
-      createdAt: new Date(completedAt).toISOString(),
-    }).catch((err) => console.warn('Pomodoro session log failed:', err));
+    persistFocusSessionRecord(user.uid, outcome)
+      .catch((err) => console.warn('Pomodoro session log failed:', err));
   }, [state.lastCompletedSession, state.settings]);
 
   useEffect(() => {
-    if (!state.isRunning) {
+    const tick = () => {
+      const now = Date.now();
+      setClockMs(now);
+      const current = stateRef.current;
+      if (current.status !== POMODORO_STATUS.RUNNING) return;
+      if (computeElapsedMs(current, now) >= (current.activeSessionDurationMs || 0)) {
+        dispatch({ type: 'COMPLETE', now });
+      }
+    };
+
+    if (state.status !== POMODORO_STATUS.RUNNING) {
       if (intervalRef.current) {
         window.clearInterval(intervalRef.current);
         intervalRef.current = null;
       }
+      if (completeTimeoutRef.current) {
+        window.clearTimeout(completeTimeoutRef.current);
+        completeTimeoutRef.current = null;
+      }
       return undefined;
     }
 
-    if (intervalRef.current) {
-      window.clearInterval(intervalRef.current);
-    }
-
-    intervalRef.current = window.setInterval(() => {
-      dispatch({ type: 'TICK' });
-    }, 1000);
+    tick();
+    intervalRef.current = window.setInterval(tick, 250);
+    const remaining = computeRemainingMs(stateRef.current, Date.now());
+    completeTimeoutRef.current = window.setTimeout(tick, Math.max(50, remaining + 40));
+    const onVisibility = () => {
+      tick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', tick);
+    window.addEventListener('pageshow', tick);
 
     return () => {
       if (intervalRef.current) {
         window.clearInterval(intervalRef.current);
         intervalRef.current = null;
       }
+      if (completeTimeoutRef.current) {
+        window.clearTimeout(completeTimeoutRef.current);
+        completeTimeoutRef.current = null;
+      }
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', tick);
+      window.removeEventListener('pageshow', tick);
     };
-  }, [state.isRunning]);
+  }, [state.status, state.sessionId]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    document.documentElement.classList.toggle('pomodoro-focus-mode', isPomodoroFocusMode);
+    document.body.classList.toggle('pomodoro-focus-mode', isPomodoroFocusMode);
+    return () => {
+      document.documentElement.classList.remove('pomodoro-focus-mode');
+      document.body.classList.remove('pomodoro-focus-mode');
+    };
+  }, [isPomodoroFocusMode]);
 
   const soundOpts = useMemo(
     () => ({
@@ -352,32 +265,75 @@ export const PomodoroProvider = ({ children }) => {
   );
 
   const actions = useMemo(() => ({
-    startTimer: () => {
-      playSound(SOUND_EVENTS.TIMER_START, soundOpts);
-      dispatch({ type: 'START' });
+    startTimer: (options = {}) => {
+      unlockAudio();
+      requestTimerAlertPermission();
+      const current = stateRef.current;
+      if (current.status !== POMODORO_STATUS.RUNNING) {
+        playSound(SOUND_EVENTS.TIMER_START, soundOpts);
+      }
+      dispatch({
+        type: current.status === POMODORO_STATUS.PAUSED ? 'RESUME' : 'START',
+        now: Date.now(),
+        associatedTaskId: options.associatedTaskId,
+        associatedProjectId: options.associatedProjectId,
+        durationMs: options.durationMs,
+        phase: options.phase,
+      });
     },
-    quickStartFocus: (durationSeconds) => {
+    pauseTimer: () => dispatch({ type: 'PAUSE', now: Date.now() }),
+    resumeTimer: () => {
+      unlockAudio();
+      requestTimerAlertPermission();
       playSound(SOUND_EVENTS.TIMER_START, soundOpts);
-      dispatch({ type: 'QUICK_START_FOCUS', durationSeconds });
+      dispatch({ type: 'RESUME', now: Date.now() });
     },
-    pauseTimer: () => dispatch({ type: 'PAUSE' }),
-    resetTimer: () => dispatch({ type: 'RESET' }),
-    skipSession: () => dispatch({ type: 'SKIP_SESSION' }),
-    endSession: () => dispatch({ type: 'END_SESSION' }),
+    quickStartFocus: (durationSeconds, options = {}) => {
+      unlockAudio();
+      requestTimerAlertPermission();
+      playSound(SOUND_EVENTS.TIMER_START, soundOpts);
+      const durationMs = durationSeconds == null
+        ? undefined
+        : Math.max(1, Number(durationSeconds) || 0) * 1000;
+      dispatch({
+        type: 'START',
+        now: Date.now(),
+        phase: POMODORO_PHASE.FOCUS,
+        durationMs,
+        associatedTaskId: options.associatedTaskId,
+        associatedProjectId: options.associatedProjectId,
+      });
+    },
+    resetTimer: () => dispatch({ type: 'RESET', now: Date.now() }),
+    skipSession: () => dispatch({ type: 'SKIP_SESSION', now: Date.now() }),
+    skipBreak: () => dispatch({ type: 'SKIP_BREAK', now: Date.now() }),
+    endSession: () => dispatch({ type: 'END_SESSION', now: Date.now() }),
     returnToFocusIdle: () => dispatch({ type: 'RETURN_TO_FOCUS_IDLE' }),
-    setSettings: (settings, options = {}) => dispatch({
+    enterPomodoroFocusMode: () => setPomodoroFocusMode(true),
+    exitPomodoroFocusMode: () => setPomodoroFocusMode(false),
+    setSettings: (settings) => dispatch({
       type: 'SET_SETTINGS',
       payload: settings,
-      syncTimeRemaining: options.syncTimeRemaining ?? false,
     }),
-    hydrate: (payload) => dispatch({ type: 'HYDRATE', payload }),
+    hydrate: (payload) => dispatch({ type: 'HYDRATE', payload, now: Date.now() }),
   }), [soundOpts]);
+
+  const clock = derivePomodoroClock(state, clockMs);
 
   const value = useMemo(() => ({
     ...state,
+    currentSessionType: state.phase,
+    isRunning: state.status === POMODORO_STATUS.RUNNING,
+    sessionStartedAt: state.startedAt,
+    timeRemaining: clock.remainingSeconds,
+    remainingMs: clock.remainingMs,
+    elapsedMs: clock.elapsedMs,
+    progress: clock.progress,
+    progressPercent: clock.progressPercent,
+    isPomodoroFocusMode,
     ...actions,
-    getSessionDuration: () => getSessionDuration(state.currentSessionType, state.settings),
-  }), [state, actions]);
+    getSessionDuration: () => Math.round((state.activeSessionDurationMs || 0) / 1000),
+  }), [state, clock, actions, isPomodoroFocusMode]);
 
   return (
     <PomodoroContext.Provider value={value}>

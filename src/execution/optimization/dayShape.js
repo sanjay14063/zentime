@@ -27,7 +27,10 @@
  */
 
 import { resolveSchedulingConfig } from '../config/schedulingConfig.js';
-import { expectedRecoveryMinutesPerSession } from '../config/resolveAdaptiveRecovery.js';
+import {
+  expectedRecoveryMinutesPerSession,
+  resolveShortTransitionMinutes,
+} from '../config/resolveAdaptiveRecovery.js';
 import { ExecutionBlockType } from '../models/ExecutionBlock.ts';
 import { computeDailyCapacityModel } from '../scheduling/dailyCapacity.js';
 import {
@@ -39,7 +42,7 @@ import {
   annotateWindowsWithQuality,
   computeEffectiveAvailableMinutes,
 } from '../scheduling/slotQuality.js';
-import { carveFreeWindows, clippedMinutes } from '../scheduling/utils.js';
+import { carveFreeWindows, ceilToClockGrid, clippedMinutes } from '../scheduling/utils.js';
 import { estimateBlockCognitiveLoad, getWorkTheme, scoreDayThemeBalance } from './heuristics.js';
 import { blockDuration, getCommitmentBlocks, getTaskBlocks } from './timelineUtils.js';
 
@@ -76,9 +79,31 @@ function workingHoursOf(executionContext) {
  * @returns {ExecutionBlock[]}
  */
 function recoveryBlocksOf(blocks) {
+  // "Recovery / Free time" labels an interior stretch longer than any recovery
+  // band. It is idle time with a name, not rest: counting it as recovery both
+  // rewarded opening holes and hid them from the idle-gap measure and compaction.
   return blocks.filter(
-    (b) => b.type === ExecutionBlockType.BREAK || b.type === ExecutionBlockType.BUFFER
+    (b) => (b.type === ExecutionBlockType.BREAK || b.type === ExecutionBlockType.BUFFER)
+      && b.recoveryKind !== 'free'
   );
+}
+
+/**
+ * First minute work could still be placed on `dateKey`.
+ *
+ * On the planning-start day, time before "now" is not idle capacity. Counting
+ * it made a plan built at 12:15 look like a four-hour late start, and pointed
+ * compaction at slots the hard-constraint check then rejects.
+ *
+ * @param {string} dateKey
+ * @param {ExecutionContext|undefined} executionContext
+ * @param {number} dayStart
+ * @returns {number}
+ */
+export function schedulableDayStart(dateKey, executionContext, dayStart) {
+  const start = executionContext?.planningStart;
+  if (!start || start.dateKey !== dateKey || !Number.isFinite(start.minutes)) return dayStart;
+  return Math.max(dayStart, ceilToClockGrid(start.minutes));
 }
 
 /**
@@ -237,8 +262,29 @@ function expectedRecoveryMinutes({ sessions, productiveMinutes, deepSessions, co
   const { medium, long } = config.recovery;
   const deepMax = config.session.kinds.deep?.maxMinutes ?? 90;
   const perSession = expectedRecoveryMinutesPerSession(config);
+  const afterSession = config.recovery.breakAfterSessionMinutes ?? 0;
+  const afterFocus = config.recovery.breakAfterFocusMinutes ?? 0;
 
-  let expected = Math.max(0, sessions.length - 1) * perSession.micro;
+  // Same rule the planner books by (`earnsRecoveryBreak`): a micro break is
+  // owed after a long session or once short sessions accumulate enough focus,
+  // and only between sessions that are actually adjacent. A separation longer
+  // than any recovery band (a class, a long gap) is already rest. Expecting a
+  // break after every session rewarded the optimizer for undoing compact
+  // layouts, e.g. moving a task out of a short window between two commitments.
+  let expected = 0;
+  let focusSinceBreak = 0;
+  for (let i = 0; i < sessions.length - 1; i += 1) {
+    focusSinceBreak += sessions[i].minutes;
+    const gap = sessions[i + 1].startMinutes - sessions[i].endMinutes;
+    if (gap > long.maxMinutes) {
+      focusSinceBreak = 0;
+      continue;
+    }
+    if (sessions[i].minutes >= afterSession || focusSinceBreak >= afterFocus) {
+      expected += perSession.micro;
+      focusSinceBreak = 0;
+    }
+  }
 
   for (const session of sessions) {
     const overruns = Math.max(0, Math.ceil(session.minutes / deepMax) - 1);
@@ -258,24 +304,48 @@ function expectedRecoveryMinutes({ sessions, productiveMinutes, deepSessions, co
  * than the longest configured recovery are not breaks at all and are left to the
  * idle-gap measure.
  *
- * @param {Array<{ startMinutes: number, endMinutes: number }>} sessions
+ * A gap is judged against the break the previous work earned (see
+ * `earnsRecoveryBreak`): a short session only owes a transition. A separation
+ * filled by commitments is full rest; an idle one is left to the idle measure.
+ *
+ * @param {Array<{ startMinutes: number, endMinutes: number, minutes: number }>} sessions
  * @param {ExecutionBlock[]} recovery
+ * @param {ExecutionBlock[]} commitments
  * @param {SchedulingConfig} config
  * @returns {number|null} null when the day has nothing to space out
  */
-function scoreBreakQuality(sessions, recovery, config) {
+function scoreBreakQuality(sessions, recovery, commitments, config) {
   if (sessions.length < 2) return null;
 
   const { micro, long } = config.recovery;
+  const afterSession = config.recovery.breakAfterSessionMinutes ?? 0;
+  const afterFocus = config.recovery.breakAfterFocusMinutes ?? 0;
+  const shortTransition = resolveShortTransitionMinutes(config);
   let total = 0;
   let counted = 0;
+  let focusSinceBreak = 0;
 
   for (let i = 1; i < sessions.length; i += 1) {
-    const gap = sessions[i].startMinutes - sessions[i - 1].endMinutes;
-    if (gap > long.maxMinutes) continue;
+    const previous = sessions[i - 1];
+    const gap = sessions[i].startMinutes - previous.endMinutes;
+    focusSinceBreak += previous.minutes ?? (previous.endMinutes - previous.startMinutes);
+
+    if (gap > long.maxMinutes) {
+      focusSinceBreak = 0;
+      const committed = clippedMinutes(commitments, previous.endMinutes, sessions[i].startMinutes);
+      if (gap - committed <= long.maxMinutes) {
+        counted += 1;
+        total += 100;
+      }
+      continue;
+    }
+
+    const earned = (previous.minutes ?? 0) >= afterSession || focusSinceBreak >= afterFocus;
+    const required = earned ? micro.minMinutes : shortTransition;
+    if (gap >= micro.minMinutes) focusSinceBreak = 0;
 
     counted += 1;
-    let score = gap >= micro.minMinutes ? 100 : 40;
+    let score = gap >= required ? 100 : 40;
 
     // A gap the engine never marked as recovery shows up as dead air in the UI,
     // so the user has nothing telling them it is theirs to take.
@@ -406,7 +476,7 @@ export function computeDayShape({
   const unusedWindows = carveFreeWindows(
     dateKey,
     [...commitments, ...tasks, ...recovery],
-    dayStart,
+    schedulableDayStart(dateKey, executionContext, dayStart),
     dayEnd,
     1
   );
@@ -427,6 +497,26 @@ export function computeDayShape({
     0
   );
   const couldFitMoreWork = shortestMovableMinutes <= largestFreeWindow;
+
+  // `couldFitMoreWork` asks whether work from *another* day would fit here, so
+  // it is always false when every task already sits on this day, the common
+  // light-day case. A late start is avoidable when this day's own first session
+  // could open earlier: it is not locked, and some leading idle stretch (after
+  // any task-level earliest-start constraint) holds the whole session.
+  const firstSession = sessions[0];
+  let firstSessionCouldStartEarlier = false;
+  if (firstSession && !firstSession.blocks.some((b) => b.isLocked)) {
+    const span = firstSession.endMinutes - firstSession.startMinutes;
+    const notBefore = firstSession.blocks.reduce((latest, b) => {
+      const earliest = taskContext.get(b.taskId ?? '')?.earliestStartMinutes;
+      return Number.isFinite(earliest) ? Math.max(latest, earliest) : latest;
+    }, -Infinity);
+    firstSessionCouldStartEarlier = unusedWindows.some((w) => (
+      w.endMinutes <= firstWorkStart
+      && w.endMinutes - Math.max(w.startMinutes, notBefore) >= span
+    ));
+  }
+  const leadingIdleAvoidable = couldFitMoreWork || firstSessionCouldStartEarlier;
 
   // Work marooned between long empty stretches. At the day's edges the free time
   // is measured net of commitments, so a task wedged between two commitments is
@@ -479,7 +569,7 @@ export function computeDayShape({
     ? scoreDayThemeBalance(themes, tasks.length, config.day.projectVariety)
     : null;
 
-  const breakQualityRaw = scoreBreakQuality(sessions, recovery, config);
+  const breakQualityRaw = scoreBreakQuality(sessions, recovery, commitments, config);
 
   const expectedRecovery = expectedRecoveryMinutes({
     sessions,
@@ -506,7 +596,7 @@ export function computeDayShape({
   const idleShareSeverity = availableMinutes > 0
     ? clamp((avoidableIdleMinutes / availableMinutes) * 200, 0, 100)
     : 0;
-  const lateStartSeverity = couldFitMoreWork
+  const lateStartSeverity = leadingIdleAvoidable
     ? clamp(((idle.leadingMinutes - long.maxMinutes) / idleSpan) * 100, 0, 100)
     : 0;
   const idlePenaltyRaw = hasWork
@@ -586,6 +676,7 @@ export function computeDayShape({
     edgeClustered: edge.clustered,
     edgeClusteringForced: edge.forced,
     couldFitMoreWork,
+    firstSessionCouldStartEarlier,
 
     themes,
     projectIds,

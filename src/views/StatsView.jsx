@@ -1,41 +1,73 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
+import { addDays, format, startOfWeek } from 'date-fns';
 import { db, auth } from '../firebase/config';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
-import { buildPomodoroAnalytics } from '../services/pomodoroAnalytics';
 import {
-  calculateMomentumScore,
-  loadPreviousMomentumScore,
-  saveMomentumScore,
-} from '../services/taskBehaviorEngine';
-import {
-  computeProjectTime,
-  formatFocusHoursLabel,
-  normalizeSessionDurationMinutes,
-} from '../services/focusSessionMetrics';
+  buildMonthlyFocusSessionCounts,
+  buildPomodoroAnalytics,
+  shiftMonthKey,
+} from '../services/pomodoroAnalytics';
+import { computeProjectTime, formatFocusHoursLabel } from '../services/focusSessionMetrics';
+import { formatFocusClock, parseSessionDate } from '../services/focusSessionRecord';
+import { toLocalDateKey } from '../execution/utils/dates.js';
+import { useLocalDateKey } from '../hooks/useLocalDateKey';
+import MonthlyFocusSessionsChart from '../components/MonthlyFocusSessionsChart';
+import ScrollReveal from '../components/ScrollReveal';
 import './StatsView.css';
 
-const computeStreak = (sessions) => {
-  const focusDays = new Set(
-    sessions
-      .filter((s) => s.completed !== false && !s.skipped && (s.sessionType || 'focus') === 'focus')
-      .map((s) => {
-        const d = s.createdAt?.toDate?.() || new Date(s.createdAt);
-        return d.toISOString().slice(0, 10);
-      })
-  );
-  let streak = 0;
-  const today = new Date();
-  for (let i = 0; i < 365; i++) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    const key = d.toISOString().slice(0, 10);
-    if (focusDays.has(key)) streak += 1;
-    else if (i > 0) break;
-  }
-  return streak;
-};
+const PERIODS = [
+  { id: 'today', label: 'Today' },
+  { id: 'week', label: 'This week' },
+  { id: 'month', label: 'This month' },
+  { id: 'all', label: 'All time' },
+];
+
+function isTaskMarkedComplete(task) {
+  return Boolean(task?.completed || task?.status === 'completed');
+}
+
+function taskCompletionDateKey(task) {
+  const date = parseSessionDate(task.completedAt || task.lastCompletedAt);
+  return date ? toLocalDateKey(date) : null;
+}
+
+function countTasksCompletedInPeriod(tasks, period, { todayKey, weekStartKey, monthPrefix }) {
+  return tasks.filter((task) => {
+    if (!isTaskMarkedComplete(task)) return false;
+    if (period === 'all') return true;
+    const key = taskCompletionDateKey(task);
+    if (!key) return false;
+    if (period === 'today') return key === todayKey;
+    if (period === 'week') return key >= weekStartKey && key <= todayKey;
+    if (period === 'month') return key.startsWith(monthPrefix);
+    return false;
+  }).length;
+}
+
+function entryInPeriod(entry, period, { todayKey, weekStartKey, monthPrefix }) {
+  const key = entry.dateKey;
+  if (period === 'all') return true;
+  if (period === 'today') return key === todayKey;
+  if (period === 'week') return key >= weekStartKey && key <= todayKey;
+  if (period === 'month') return key.startsWith(monthPrefix) && key <= todayKey;
+  return false;
+}
+
+function monthLabel(monthKey) {
+  const [year, month] = monthKey.split('-').map(Number);
+  return format(new Date(year, month - 1, 1), 'MMMM yyyy');
+}
+
+function spokenDuration(minutes) {
+  const total = Math.max(0, Math.round(minutes));
+  const hours = Math.floor(total / 60);
+  const rem = total % 60;
+  const parts = [];
+  if (hours > 0) parts.push(`${hours} hour${hours === 1 ? '' : 's'}`);
+  if (rem > 0 || hours === 0) parts.push(`${rem} minute${rem === 1 ? '' : 's'}`);
+  return parts.join(' ');
+}
 
 const StatsView = () => {
   const [currentUser, setCurrentUser] = useState(null);
@@ -43,6 +75,7 @@ const StatsView = () => {
   const [projects, setProjects] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [period, setPeriod] = useState('week');
 
   useEffect(() => onAuthStateChanged(auth, setCurrentUser), []);
 
@@ -97,45 +130,87 @@ const StatsView = () => {
     };
   }, [currentUser]);
 
-  const pomodoro = useMemo(() => buildPomodoroAnalytics(sessions), [sessions]);
+  const localDateKey = useLocalDateKey();
+  const nowForPeriod = useMemo(() => {
+    const [year, month, day] = localDateKey.split('-').map(Number);
+    return new Date(year, month - 1, day, 12);
+  }, [localDateKey]);
 
-  const momentumSummary = useMemo(() => {
-    if (!currentUser) return { momentum_score: 0, trend: 'stable' };
-    const previousScore = loadPreviousMomentumScore(currentUser.uid);
-    const summary = calculateMomentumScore({ tasks, sessions, previousScore });
-    saveMomentumScore(currentUser.uid, summary.momentum_score);
-    return summary;
-  }, [tasks, sessions, currentUser]);
+  const pomodoro = useMemo(
+    () => buildPomodoroAnalytics(sessions, nowForPeriod),
+    [sessions, nowForPeriod],
+  );
+
+  const periodKeys = {
+    todayKey: pomodoro.todayKey,
+    weekStartKey: pomodoro.weekStartKey,
+    monthPrefix: pomodoro.todayKey.slice(0, 7),
+  };
+
+  const periodRecords = useMemo(() => {
+    const keys = {
+      todayKey: pomodoro.todayKey,
+      weekStartKey: pomodoro.weekStartKey,
+      monthPrefix: pomodoro.todayKey.slice(0, 7),
+    };
+    return pomodoro.entries
+      .filter((entry) => entryInPeriod(entry, period, keys))
+      .map((entry) => entry.record);
+  }, [pomodoro, period]);
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
     [projects],
   );
 
-  const streak = useMemo(() => computeStreak(sessions), [sessions]);
   const projectTime = useMemo(
-    () => computeProjectTime(sessions, tasks, projectMap),
-    [sessions, tasks, projectMap],
+    () => computeProjectTime(periodRecords, tasks, projectMap),
+    [periodRecords, tasks, projectMap],
   );
+
+  const currentMonthKey = pomodoro.todayKey.slice(0, 7);
+  const earliestMonthKey = pomodoro.entries
+    .reduce((earliest, entry) => (entry.dateKey < earliest ? entry.dateKey : earliest), pomodoro.todayKey)
+    .slice(0, 7);
+  const [selectedMonthKey, setSelectedMonthKey] = useState(null);
+  const chartMonthKey = selectedMonthKey && selectedMonthKey <= currentMonthKey
+    ? selectedMonthKey
+    : currentMonthKey;
+  const monthly = useMemo(
+    () => buildMonthlyFocusSessionCounts(pomodoro.entries, chartMonthKey),
+    [pomodoro, chartMonthKey],
+  );
+  const previousMonthKey = shiftMonthKey(chartMonthKey, -1);
+  const nextMonthKey = shiftMonthKey(chartMonthKey, 1);
   const maxProjectMinutes = Math.max(1, ...projectTime.map((p) => p.minutes));
 
-  const weekMinutes = useMemo(() => {
-    const weekSessions = sessions.filter((s) => {
-      const d = s.createdAt?.toDate?.() || new Date(s.createdAt);
-      const weekAgo = new Date();
-      weekAgo.setDate(weekAgo.getDate() - 7);
-      return d >= weekAgo && s.completed !== false && !s.skipped;
-    });
-    return weekSessions.reduce(
-      (sum, s) => sum + normalizeSessionDurationMinutes(s),
-      0,
-    );
-  }, [sessions]);
+  const periodLabel = PERIODS.find((item) => item.id === period)?.label ?? 'This week';
+  const periodRangeLabel = useMemo(() => {
+    if (period === 'today') {
+      return format(nowForPeriod, 'EEEE, MMM d');
+    }
+    if (period === 'week') {
+      const start = startOfWeek(nowForPeriod, { weekStartsOn: 1 });
+      const end = addDays(start, 6);
+      return `${format(start, 'MMM d')} – ${format(end, 'MMM d, yyyy')}`;
+    }
+    if (period === 'month') {
+      return format(nowForPeriod, 'MMMM yyyy');
+    }
+    return 'All completed focus sessions and tasks';
+  }, [period, nowForPeriod]);
 
-  const completionRate = useMemo(() => {
-    const completed = tasks.filter((t) => t.completed).length;
-    return tasks.length ? Math.round((completed / tasks.length) * 100) : 0;
-  }, [tasks]);
+  const periodStats = {
+    today: { sessions: pomodoro.today, minutes: pomodoro.todayMinutes },
+    week: { sessions: pomodoro.week, minutes: pomodoro.weekMinutes },
+    month: { sessions: pomodoro.month, minutes: pomodoro.monthMinutes },
+    all: { sessions: pomodoro.totalFocus, minutes: pomodoro.totalMinutes },
+  }[period] ?? { sessions: 0, minutes: 0 };
+
+  const { lifetime } = pomodoro;
+  const tasksCompleted = countTasksCompletedInPeriod(tasks, period, periodKeys);
+  const hasFocusData = periodStats.sessions > 0 || periodStats.minutes > 0;
+  const hasWeekChartData = pomodoro.dailyCounts.some((day) => day.minutes > 0 || day.count > 0);
 
   if (loading) {
     return (
@@ -148,101 +223,153 @@ const StatsView = () => {
   }
 
   return (
-    <motion.div
-      className="stats-page"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.3 }}
-    >
-      <header className="stats-header">
-        <h1 className="stats-header__title">Insights</h1>
-        <p className="stats-header__subtitle">Your focus patterns, at a glance</p>
+    <div className="stats-page page-shell">
+      <header className="page-header page-header--sticky stats-header">
+        <div className="page-header__copy">
+          <h1 className="page-header__title">Insights</h1>
+          <p className="page-header__subtitle">Completed focus sessions and tasks, by period</p>
+        </div>
       </header>
 
-      <section className="stats-hero">
-        <div className="stats-hero__primary">
-          <div>
-            <span className="stats-hero__value">{Math.round(weekMinutes / 60)}</span>
-            <span className="stats-hero__unit">h</span>
-          </div>
-          <div className="stats-hero__label">Focus time this week</div>
-        </div>
+      <div className="stats-period" role="tablist" aria-label="Analytics period">
+        {PERIODS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={period === item.id}
+            className={`stats-period__btn${period === item.id ? ' stats-period__btn--active' : ''}`}
+            onClick={() => setPeriod(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <p className="stats-period__range">{periodRangeLabel}</p>
 
-        <div className="stats-hero__secondary">
-          <div className="stats-metric">
-            <div className="stats-streak">
-              <span className="stats-streak__days">{streak}</span>
-              <span className="stats-metric__label">day streak</span>
-            </div>
-          </div>
-          <div className="stats-metric">
-            <div className="stats-metric__value">{pomodoro.week}</div>
-            <div className="stats-metric__label">Sessions this week</div>
-          </div>
-          <div className="stats-metric">
-            <div className="stats-metric__value">{momentumSummary.momentum_score}</div>
-            <div className="stats-metric__label">Momentum</div>
-            <div className={`stats-metric__trend${momentumSummary.trend === 'down' ? ' stats-metric__trend--down' : ''}`}>
-              {momentumSummary.trend === 'up' ? 'Trending up' : momentumSummary.trend === 'down' ? 'Trending down' : 'Stable'}
-            </div>
-          </div>
-        </div>
-      </section>
+      <ScrollReveal
+        as="section"
+        className="stats-cards"
+        aria-label={`${periodLabel} summary`}
+        stagger
+        staggerDelay={0.04}
+        intensity="soft"
+      >
+        <article className="stats-card stats-card--sessions">
+          <h2 className="stats-card__label">Focus sessions</h2>
+          <p className="stats-card__value">{periodStats.sessions}</p>
+          <p className="stats-card__period">{periodLabel}</p>
+          <p className="stats-card__hint">Completed Pomodoros only</p>
+        </article>
+        <article className="stats-card stats-card--time">
+          <h2 className="stats-card__label">Focus time</h2>
+          <p className="stats-card__value" aria-label={spokenDuration(periodStats.minutes)}>
+            {formatFocusClock(periodStats.minutes)}
+          </p>
+          <p className="stats-card__period">{periodLabel}</p>
+          <p className="stats-card__hint">Hours and minutes of completed focus, excluding pauses</p>
+        </article>
+        <article className="stats-card stats-card--tasks">
+          <h2 className="stats-card__label">Tasks completed</h2>
+          <p className="stats-card__value">{tasksCompleted}</p>
+          <p className="stats-card__period">{periodLabel}</p>
+          <p className="stats-card__hint">Separate from focus sessions</p>
+        </article>
+      </ScrollReveal>
 
-      <section className="stats-section">
-        <h2 className="stats-section__title">Daily rhythm</h2>
-        <p className="stats-section__desc">Focus sessions over the last 7 days</p>
-        {pomodoro.hasData ? (
-          <div className="stats-bars">
+      {period === 'all' && (hasFocusData || lifetime.unverifiableRecords > 0) && (
+        <ScrollReveal as="section" className="stats-lifetime" aria-labelledby="stats-lifetime-title" intensity="soft">
+          <h2 id="stats-lifetime-title" className="stats-lifetime__title">How lifetime focus is counted</h2>
+          <ul className="stats-lifetime__list">
+            <li>
+              <span className="stats-lifetime__label">Verified</span>
+              {lifetime.verifiedSessions} session{lifetime.verifiedSessions === 1 ? '' : 's'}
+              {' · '}
+              {formatFocusClock(lifetime.verifiedMinutes)} measured as active time
+            </li>
+            {lifetime.legacySessions > 0 && (
+              <li>
+                <span className="stats-lifetime__label">Older records</span>
+                {lifetime.legacySessions} session{lifetime.legacySessions === 1 ? '' : 's'}
+                {' · '}
+                {formatFocusClock(lifetime.legacyMinutes)} from the length saved by earlier app versions,
+                which may include pauses
+              </li>
+            )}
+            {lifetime.unverifiableRecords > 0 && (
+              <li>
+                <span className="stats-lifetime__label">Not counted</span>
+                {lifetime.unverifiableRecords} older record{lifetime.unverifiableRecords === 1 ? '' : 's'} missing
+                a session type, completion state, time, or believable duration
+              </li>
+            )}
+            {lifetime.duplicateRecords > 0 && (
+              <li>
+                <span className="stats-lifetime__label">Duplicates ignored</span>
+                {lifetime.duplicateRecords} extra cop{lifetime.duplicateRecords === 1 ? 'y' : 'ies'} of sessions
+                already counted
+              </li>
+            )}
+          </ul>
+        </ScrollReveal>
+      )}
+
+      {!hasFocusData && (
+        <p className="stats-empty">
+          {period === 'today'
+            ? '0 focus sessions. Start a session to begin building today’s focus record.'
+            : `No completed focus sessions for ${periodLabel.toLowerCase()}.`}
+        </p>
+      )}
+
+      <ScrollReveal as="section" className="stats-section" intensity="soft">
+        <h2 className="stats-section__title">Focus time by day</h2>
+        <p className="stats-section__desc">Last 7 local days · completed focus time</p>
+        {hasWeekChartData ? (
+          <div className="stats-bars" role="list" aria-label="Focus time by day">
             {pomodoro.dailyCounts.map((item) => (
-              <div key={item.date} className="stats-bar-col">
-                <span className="stats-bar__count">{item.count || ''}</span>
+              <div
+                key={item.date}
+                className="stats-bar-col"
+                role="listitem"
+                tabIndex={0}
+                aria-label={`${item.label}: ${formatFocusClock(item.minutes)} · ${item.count} session${item.count === 1 ? '' : 's'}`}
+              >
+                <span className="stats-bar__count">{item.minutes > 0 ? formatFocusClock(item.minutes) : '0m'}</span>
                 <div
-                  className={`stats-bar${item.count === 0 ? ' stats-bar--empty' : ''}`}
-                  style={{ height: `${Math.max(3, (item.count / pomodoro.maxDaily) * 100)}%` }}
-                  title={`${item.count} sessions`}
+                  className={`stats-bar${item.minutes === 0 ? ' stats-bar--empty' : ''}`}
+                  style={{ height: `${Math.max(item.minutes === 0 ? 3 : 8, (item.minutes / pomodoro.maxDailyMinutes) * 100)}%` }}
                 />
                 <span className="stats-bar__label">{item.label}</span>
               </div>
             ))}
           </div>
         ) : (
-          <p className="stats-empty">Complete a focus session to see your rhythm.</p>
+          <p className="stats-empty stats-empty--inline">
+            No completed focus time in the last 7 days.
+          </p>
         )}
-      </section>
+      </ScrollReveal>
 
-      <section className="stats-section">
-        <h2 className="stats-section__title">Peak hours</h2>
-        <p className="stats-section__desc">When you tend to focus (6am – 10pm)</p>
-        {pomodoro.hasData ? (
-          <div className="stats-heatmap">
-            {pomodoro.hourBuckets.filter((b) => b.hour >= 6 && b.hour <= 22).map((b) => {
-              const intensity = b.count / pomodoro.maxHour;
-              return (
-                <div
-                  key={b.hour}
-                  className="stats-heatmap__cell"
-                  title={`${b.hour}:00 — ${b.count} sessions`}
-                  style={{
-                    background: b.count === 0
-                      ? undefined
-                      : `rgba(124, 58, 237, ${0.12 + intensity * 0.55})`,
-                  }}
-                >
-                  {b.hour}
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <p className="stats-empty">Your heatmap will appear after a few sessions.</p>
-        )}
-      </section>
+      <ScrollReveal intensity="soft">
+        <MonthlyFocusSessionsChart
+          monthly={monthly}
+          todayKey={pomodoro.todayKey}
+          previousLabel={monthLabel(previousMonthKey)}
+          nextLabel={monthLabel(nextMonthKey)}
+          canGoPrevious={chartMonthKey > earliestMonthKey}
+          canGoNext={chartMonthKey < currentMonthKey}
+          onPrevious={() => setSelectedMonthKey(previousMonthKey)}
+          onNext={() => setSelectedMonthKey(nextMonthKey)}
+        />
+      </ScrollReveal>
 
-      {projectTime.length > 0 && (
-        <section className="stats-section">
-          <h2 className="stats-section__title">Time by project</h2>
-          <p className="stats-section__desc">Where your focus goes</p>
+      <ScrollReveal as="section" className="stats-section" intensity="soft">
+        <h2 className="stats-section__title">Time by project</h2>
+        <p className="stats-section__desc">
+          Completed focus time {periodLabel.toLowerCase()}. Standalone sessions appear as No project.
+        </p>
+        {projectTime.length > 0 ? (
           <div className="stats-projects">
             {projectTime.map((project) => (
               <div key={project.id} className="stats-project-row">
@@ -257,14 +384,11 @@ const StatsView = () => {
               </div>
             ))}
           </div>
-        </section>
-      )}
-
-      <section className="stats-section">
-        <h2 className="stats-section__title">Completion</h2>
-        <p className="stats-section__desc">{completionRate}% of tasks completed · {pomodoro.totalFocus} total focus sessions</p>
-      </section>
-    </motion.div>
+        ) : (
+          <p className="stats-empty stats-empty--inline">No project activity yet.</p>
+        )}
+      </ScrollReveal>
+    </div>
   );
 };
 

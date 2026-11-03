@@ -53,6 +53,15 @@ export interface RecoveryConfig {
     afterFocusMinutes: number;
   };
 
+  /** A session at least this long earns an explicit recovery block. */
+  breakAfterSessionMinutes?: number;
+
+  /** Shorter back-to-back sessions earn a break once focus since the last one reaches this. */
+  breakAfterFocusMinutes?: number;
+
+  /** Separation after a session that has not earned a break. */
+  shortTransitionMinutes?: number;
+
   /** Gap between tasks batched inside one session (0 = back to back). */
   withinSessionMinutes: number;
 
@@ -61,6 +70,12 @@ export interface RecoveryConfig {
 
   /** Recovery is only booked when at least this much work can follow it. */
   requireFollowingWorkMinutes: number;
+
+  /**
+   * Title for an interior stretch longer than a recovery band that the
+   * scheduler deliberately left open.
+   */
+  freeTimeTitle?: string;
 }
 
 export interface LunchConfig {
@@ -201,8 +216,11 @@ export interface SchedulingConfig {
       /** @deprecated Use qualityWeight. */
       energyFitWeight: number;
 
-      /** @deprecated No longer applied. */
+      /** Points the day's first session loses per hour after the earliest feasible start. */
       delayPenaltyPerHour: number;
+
+      /** Ceiling on the first-session delay penalty. */
+      maxDelayPenalty?: number;
     };
 
     kinds: Record<SessionKindName, SessionKindConfig>;
@@ -238,5 +256,5 @@ export interface SchedulingConfig {
 /** Result of choosing recovery after a session. */
 export interface ResolvedRecovery {
   minutes: number;
-  kind: Exclude<RecoveryKind, 'lunch'>;
+  kind: Exclude<RecoveryKind, 'lunch' | 'free'>;
 }

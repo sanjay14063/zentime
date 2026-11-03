@@ -1,6 +1,22 @@
 import { startOfWeek } from 'date-fns';
 import { getLocalDateAndTime } from '../input/normalizers/helpers.js';
-import { toLocalDateKey } from '../utils/dates.js';
+import {
+  DEFAULT_SCHEDULER_FORWARD_DAYS,
+  resolveSchedulerHorizonDays,
+  toLocalDateKey,
+} from '../utils/dates.js';
+
+const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * `new Date('YYYY-MM-DD')` is UTC midnight, which is the previous local day
+ * west of UTC, so date keys are taken verbatim.
+ * @param {Date|string} value
+ */
+function toPlanFromDateKey(value) {
+  if (typeof value === 'string' && DATE_KEY_PATTERN.test(value)) return value;
+  return toLocalDateKey(value instanceof Date ? value : new Date(String(value)));
+}
 
 /**
  * Normalize legacy scheduler inputs into buildExecutionContext shape.
@@ -44,10 +60,17 @@ export function buildScheduleInputFromLegacy(input = {}) {
   const currentDateKey = getLocalDateAndTime(nowDate, timezone).dateKey;
   const weekStartKey = getLocalDateAndTime(weekStartDate, timezone).dateKey;
 
-  // Keep today inside the horizon when the UI week starts in the future.
+  // Keep today inside the range when the UI week starts in the future.
   const planFromDate = input.planFromDate
-    ? toLocalDateKey(input.planFromDate instanceof Date ? input.planFromDate : new Date(String(input.planFromDate)))
+    ? toPlanFromDateKey(input.planFromDate)
     : (weekStartKey <= currentDateKey ? weekStartKey : currentDateKey);
+
+  const requestedHorizonDays = Number(input.horizonDays ?? DEFAULT_SCHEDULER_FORWARD_DAYS);
+  const horizonDays = resolveSchedulerHorizonDays({
+    planFromDate,
+    currentDateKey,
+    requestedHorizonDays,
+  });
 
   return {
     tasks: input.tasks ?? [],
@@ -55,10 +78,11 @@ export function buildScheduleInputFromLegacy(input = {}) {
     recurringAnchors: input.recurringAnchors ?? [],
     oneOffEvents: input.oneOffEvents ?? [],
     googleCalendarEvents: input.googleCalendarEvents ?? [],
+    microsoftCalendarEvents: input.microsoftCalendarEvents ?? [],
     timetableBlocks: input.userBlocks ?? input.timetableBlocks ?? [],
     now: nowDate,
     planFromDate,
-    horizonDays: Number(input.horizonDays ?? 7),
+    horizonDays,
     schedulingConfig: input.schedulingConfig,
     timezone,
     settings: {

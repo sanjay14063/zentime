@@ -48,6 +48,13 @@ export interface Commitment {
    */
   isHard: boolean;
 
+  /**
+   * How the scheduler may treat this commitment when it collides with
+   * calendar events or other work: `'fixed'`, `'preferred'`, or `'flexible'`.
+   * Derived from `rigidityLevel` / source; calendar events are always `'fixed'`.
+   */
+  conflictPolicy?: 'fixed' | 'preferred' | 'flexible';
+
   /** Semantic category (e.g. `'school'`, `'workout'`, `'work'`). */
   category?: string;
 

@@ -24,6 +24,7 @@ export const buildWeekFixedBlocks = ({
   recurringAnchors = [],
   oneOffEvents = [],
   googleCalendarEvents = [],
+  microsoftCalendarEvents = [],
 }) => {
   const weekEnd = endOfWeek(weekStart, { weekStartsOn: 1 });
   const fixedBlocks = [];
@@ -154,6 +155,34 @@ export const buildWeekFixedBlocks = ({
     });
   });
 
+  microsoftCalendarEvents.forEach((event) => {
+    if (!event.start || !event.end) return;
+    const eventStart = new Date(event.start);
+    if (eventStart < weekStart || eventStart > weekEnd) return;
+
+    const eventEnd = new Date(event.end);
+    const endMinutes = eventEnd.getDate() !== eventStart.getDate() && eventEnd > eventStart
+      ? 24 * 60
+      : Number(event.endMinutes ?? event.endTime ?? (eventEnd.getHours() * 60) + eventEnd.getMinutes());
+
+    fixedBlocks.push({
+      ...normalizeTimetableBlock({
+        ...event,
+        name: event.title,
+        startMinutes: event.startMinutes ?? event.startTime ?? (eventStart.getHours() * 60) + eventStart.getMinutes(),
+        endMinutes,
+        day: eventStart.getDay(),
+        priority: 3,
+        difficulty: 'medium',
+        type: 'unscheduled',
+      }),
+      sourceType: 'microsoft_calendar',
+      layer: 'fixed',
+      readOnly: true,
+      isImported: true,
+    });
+  });
+
   const rangesByDate = new Map();
   fixedBlocks.forEach((block) => {
     const date = dateByDay.get(Number(block.day));
@@ -187,6 +216,7 @@ export const buildDayCommitmentEvents = ({
   recurringAnchors = [],
   oneOffEvents = [],
   googleCalendarEvents = [],
+  microsoftCalendarEvents = [],
 }) => {
   const targetKey = toLocalDateKey(targetDate);
   const day = targetDate.getDay();
@@ -225,7 +255,13 @@ export const buildDayCommitmentEvents = ({
 
   googleCalendarEvents.forEach((event) => {
     if (event.start && toLocalDateKey(event.start) === targetKey) {
-      events.push({ ...event, sourceType: 'calendar' });
+      events.push({ ...event, sourceType: 'google_calendar' });
+    }
+  });
+
+  microsoftCalendarEvents.forEach((event) => {
+    if (event.start && toLocalDateKey(event.start) === targetKey) {
+      events.push({ ...event, sourceType: 'microsoft_calendar' });
     }
   });
 

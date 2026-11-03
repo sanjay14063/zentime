@@ -1,0 +1,220 @@
+.stepper {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.stepper__header {
+  flex-shrink: 0;
+  margin-bottom: var(--spacing-5);
+}
+
+.stepper__progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--spacing-3);
+}
+
+.stepper__step-count {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.stepper__indicators {
+  list-style: none;
+  margin: 0 0 var(--spacing-3);
+  padding: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.stepper__indicators::-webkit-scrollbar {
+  display: none;
+}
+
+.stepper__indicator-item {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.stepper__connector {
+  flex: 0 0 10px;
+  height: 2px;
+  margin-top: 15px;
+  background: var(--border-color-strong, var(--border-color));
+  align-self: flex-start;
+}
+
+.stepper__connector--done {
+  background: var(--primary-color);
+}
+
+.stepper__indicator {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.stepper__indicator:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.stepper__indicator-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 2px solid var(--border-color-strong, var(--border-color));
+  background: var(--surface-card, var(--secondary-bg));
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  line-height: 1;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.stepper__indicator-badge svg {
+  width: 16px;
+  height: 16px;
+}
+
+.stepper__indicator--current .stepper__indicator-badge {
+  border-color: var(--primary-color);
+  background: var(--primary-color);
+  color: var(--text-on-accent, #fff);
+}
+
+.stepper__indicator--done .stepper__indicator-badge {
+  border-color: var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 16%, transparent);
+  color: var(--primary-color);
+}
+
+.stepper__indicator--current {
+  color: var(--text-color-dark, var(--text-color));
+}
+
+.stepper__indicator-label {
+  max-width: 100%;
+  padding: 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stepper__meter {
+  display: flex;
+  gap: 6px;
+}
+
+.stepper__segment {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-color-strong, var(--border-color));
+  transition: background var(--transition-fast);
+}
+
+.stepper__segment--done {
+  background: var(--primary-color);
+}
+
+.stepper__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 2px;
+}
+
+.stepper__title {
+  margin: 0 0 var(--spacing-3);
+  font-family: var(--font-family-display);
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--text-color-dark, var(--text-color));
+}
+
+.stepper__title:focus {
+  outline: none;
+}
+
+.stepper__title:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.stepper__footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  margin-top: var(--spacing-5);
+  padding-top: var(--spacing-4);
+  border-top: 1px solid var(--border-color);
+}
+
+.stepper__footer-end {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+@media (max-width: 640px) {
+  .stepper__indicator-label {
+    display: none;
+  }
+
+  .stepper__indicator-badge {
+    width: 28px;
+    height: 28px;
+  }
+
+  .stepper__connector {
+    margin-top: 13px;
+    flex-basis: 8px;
+  }
+
+  .stepper__title {
+    font-size: 20px;
+  }
+
+  .stepper__footer .btn {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stepper__segment,
+  .stepper__indicator-badge {
+    transition: none;
+  }
+}

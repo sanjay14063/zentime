@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach } from 'vitest';
+import { auth } from '../firebase/config.js';
 import {
   dismissAssistantPrompt,
   isAssistantDismissed,
@@ -10,12 +11,17 @@ import { resolveAssistantPrompt } from './executionAssistantEngine.js';
 
 describe('executionAssistantEngine', () => {
   beforeEach(() => {
+    Object.defineProperty(auth, 'currentUser', {
+      configurable: true,
+      get: () => ({ uid: 'test-user' }),
+    });
     const store = new Map();
     globalThis.localStorage = {
       getItem: (key) => store.get(key) ?? null,
       setItem: (key, value) => store.set(key, String(value)),
       removeItem: (key) => store.delete(key),
     };
+    globalThis.window = globalThis;
   });
 
   const block = {

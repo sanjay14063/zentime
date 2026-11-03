@@ -1,54 +1,38 @@
 /**
- * Timetable Block Edit Modal
- * 
- * Fast, non-disruptive editing
- * Opens immediately after block creation
+ * Add to Timetable Modal
+ *
+ * Simple event creation — title, time, repeat, optional notes.
  */
 
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { HiX, HiCheck, HiCalendar } from 'react-icons/hi';
-import { minutesToTimeString, timeStringToMinutes, getDayName } from '../services/timetableModels';
+import {
+  minutesToTimeString,
+  timeStringToMinutes,
+} from '../services/timetableModels';
+import {
+  buildRecurrenceRule,
+  recurrenceRuleToSelectValue,
+  defaultManualEventRigidity,
+} from '../services/timetableConflicts';
+import GlideSelect from './GlideSelect';
 
 const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
   const [title, setTitle] = useState(block?.name || block?.title || '');
-  const [category, setCategory] = useState(block?.category || 'other');
   const [startTime, setStartTime] = useState(block ? minutesToTimeString(block.startMinutes ?? block.startTime) : '09:00');
   const [endTime, setEndTime] = useState(block ? minutesToTimeString(block.endMinutes ?? block.endTime) : '10:00');
-  const [description, setDescription] = useState(block?.description || '');
-  const [recurrenceType, setRecurrenceType] = useState(block?.recurrenceRule?.type || 'none');
-  const [recurrenceDays, setRecurrenceDays] = useState(block?.recurrenceRule?.daysOfWeek || [1, 2, 3, 4, 5]);
-  const [color, setColor] = useState(block?.color || '#2383e2');
-
-  const categories = [
-    { value: 'study', label: 'Study', color: '#6366f1' },
-    { value: 'school', label: 'School', color: '#8b5cf6' },
-    { value: 'work', label: 'Work', color: '#2383e2' },
-    { value: 'break', label: 'Break', color: '#10b981' },
-    { value: 'workout', label: 'Workout', color: '#f59e0b' },
-    { value: 'other', label: 'Other', color: '#6b7280' },
-  ];
-
-  const dayOptions = [
-    { value: 0, label: 'Sun' },
-    { value: 1, label: 'Mon' },
-    { value: 2, label: 'Tue' },
-    { value: 3, label: 'Wed' },
-    { value: 4, label: 'Thu' },
-    { value: 5, label: 'Fri' },
-    { value: 6, label: 'Sat' },
-  ];
+  const [notes, setNotes] = useState(block?.description || block?.notes || '');
+  const [repeat, setRepeat] = useState(recurrenceRuleToSelectValue(block?.recurrenceRule));
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (block) {
       setTitle(block.name || block.title || '');
-      setCategory(block.category || 'other');
       setStartTime(minutesToTimeString(block.startMinutes ?? block.startTime));
       setEndTime(minutesToTimeString(block.endMinutes ?? block.endTime));
-      setDescription(block.description || '');
-      setRecurrenceType(block.recurrenceRule?.type || 'none');
-      setRecurrenceDays(block.recurrenceRule?.daysOfWeek || []);
-      setColor(block.color || categories.find(c => c.value === block.category)?.color || '#2383e2');
+      setNotes(block.description || block.notes || '');
+      setRepeat(recurrenceRuleToSelectValue(block.recurrenceRule));
     }
   }, [block]);
 
@@ -60,68 +44,26 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onCancel}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: 'var(--spacing-4)',
-          }}
+          className="zen-overlay"
+          style={{ zIndex: 1000 }}
         >
           <motion.div
-            initial={{ scale: 0.95, y: 20 }}
-            animate={{ scale: 1, y: 0 }}
-            exit={{ scale: 0.95, y: 20 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
             onClick={(e) => e.stopPropagation()}
-            style={{
-              backgroundColor: 'var(--secondary-bg)',
-              borderRadius: 'var(--radius-lg)',
-              padding: 'var(--spacing-6)',
-              maxWidth: '460px',
-              width: '100%',
-              border: '1px solid var(--border-color)',
-              boxShadow: 'var(--shadow-lg)',
-            }}
+            className="zen-dialog"
+            style={{ width: 'min(100%, 460px)', maxWidth: '460px' }}
           >
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: 'var(--spacing-5)',
-            }}>
-              <h2 style={{
-                fontSize: '24px',
-                fontWeight: 600,
-                color: 'var(--text-color-dark)',
-                margin: 0,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 'var(--spacing-2)',
-              }}>
+            <header className="zen-dialog__header">
+              <h2 className="zen-dialog__title" style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-2)' }}>
                 <HiCalendar style={{ color: '#34a853' }} />
                 Google Calendar Event
               </h2>
-              <button
-                onClick={onCancel}
-                style={{
-                  width: '32px',
-                  height: '32px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  borderRadius: 'var(--radius-md)',
-                  border: 'none',
-                  backgroundColor: 'transparent',
-                  color: 'var(--text-color-light)',
-                  cursor: 'pointer',
-                }}
-              >
-                <HiX style={{ fontSize: '20px' }} />
+              <button type="button" onClick={onCancel} className="btn-icon" aria-label="Close">
+                <HiX />
               </button>
-            </div>
+            </header>
 
             <div style={{
               padding: 'var(--spacing-4)',
@@ -138,11 +80,8 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
               }}>
                 {block.name || block.title}
               </div>
-              <div style={{
-                fontSize: '14px',
-                color: 'var(--text-color)',
-              }}>
-                {minutesToTimeString(block.startMinutes ?? block.startTime)} - {minutesToTimeString(block.endMinutes ?? block.endTime)}
+              <div style={{ fontSize: '14px', color: 'var(--text-color)' }}>
+                {minutesToTimeString(block.startMinutes ?? block.startTime)} – {minutesToTimeString(block.endMinutes ?? block.endTime)}
               </div>
             </div>
 
@@ -169,18 +108,8 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
               This event is read-only in ZenTime. Edit it in Google Calendar, then run sync again to refresh it here.
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                onClick={onCancel}
-                style={{
-                  padding: 'var(--spacing-2) var(--spacing-4)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: 'var(--bg-color)',
-                  color: 'var(--text-color)',
-                  cursor: 'pointer',
-                }}
-              >
+            <div className="zen-dialog__actions">
+              <button type="button" className="btn btn-secondary" onClick={onCancel}>
                 Close
               </button>
             </div>
@@ -190,9 +119,11 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
     );
   }
 
+  const isEditing = Boolean(block?.id && !block?.isOccurrence);
+
   const handleSave = () => {
     if (!title.trim()) {
-      alert('Please enter a title');
+      setError('Please enter a title');
       return;
     }
 
@@ -200,33 +131,26 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
     const endMinutes = timeStringToMinutes(endTime);
 
     if (endMinutes <= startMinutes) {
-      alert('End time must be after start time');
+      setError('End time must be after start time');
       return;
     }
 
+    setError('');
+
     const blockData = {
       name: title.trim(),
-      category,
       startMinutes,
       endMinutes,
-      day: block?.day || 1,
-      description: description.trim(),
-      color: categories.find(c => c.value === category)?.color || color,
-      recurrenceRule: recurrenceType !== 'none' ? {
-        type: recurrenceType,
-        daysOfWeek: recurrenceType === 'weekly' ? recurrenceDays : undefined,
-      } : null,
+      day: block?.day ?? 1,
+      description: notes.trim(),
+      notes: notes.trim(),
+      recurrenceRule: buildRecurrenceRule(repeat, block?.day ?? 1),
+      rigidityLevel: block?.rigidityLevel ?? defaultManualEventRigidity(),
+      category: block?.category ?? 'other',
+      color: block?.color ?? '#7c3aed',
     };
 
     onSave(blockData);
-  };
-
-  const toggleRecurrenceDay = (day) => {
-    if (recurrenceDays.includes(day)) {
-      setRecurrenceDays(recurrenceDays.filter(d => d !== day));
-    } else {
-      setRecurrenceDays([...recurrenceDays, day].sort());
-    }
   };
 
   return (
@@ -236,90 +160,37 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         onClick={onCancel}
-        style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(0, 0, 0, 0.5)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 1000,
-          padding: 'var(--spacing-4)',
-        }}
+        className="zen-overlay"
+        style={{ zIndex: 1000 }}
       >
         <motion.div
-          initial={{ scale: 0.95, y: 20 }}
-          animate={{ scale: 1, y: 0 }}
-          exit={{ scale: 0.95, y: 20 }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
           onClick={(e) => e.stopPropagation()}
-          style={{
-            backgroundColor: 'var(--secondary-bg)',
-            borderRadius: 'var(--radius-lg)',
-            padding: 'var(--spacing-6)',
-            maxWidth: '500px',
-            width: '100%',
-            border: '1px solid var(--border-color)',
-            boxShadow: 'var(--shadow-lg)',
-          }}
+          className="zen-dialog"
+          style={{ width: 'min(100%, 480px)', maxWidth: '480px' }}
         >
-          {/* Header */}
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 'var(--spacing-6)',
-          }}>
-            <h2 style={{
-              fontSize: '24px',
-              fontWeight: 600,
-              color: 'var(--text-color-dark)',
-              margin: 0,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--spacing-2)',
-            }}>
+          <header className="zen-dialog__header">
+            <h2 className="zen-dialog__title" style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-2)' }}>
               <HiCalendar style={{ color: 'var(--primary-color)' }} />
-              {block ? 'Edit Block' : 'New Block'}
+              {isEditing ? 'Edit event' : 'Add to timetable'}
             </h2>
             <div style={{ display: 'flex', gap: 'var(--spacing-2)' }}>
-              {block && onDelete && (
-                <button
-                  onClick={onDelete}
-                  style={{
-                    padding: 'var(--spacing-2)',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--border-color)',
-                    backgroundColor: 'transparent',
-                    color: 'var(--text-color)',
-                    cursor: 'pointer',
-                  }}
-                >
+              {isEditing && onDelete && (
+                <button onClick={onDelete} type="button" className="btn btn-danger btn-sm">
                   Delete
                 </button>
               )}
-              <button
-                onClick={onCancel}
-                style={{
-                  width: '32px',
-                  height: '32px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  borderRadius: 'var(--radius-md)',
-                  border: 'none',
-                  backgroundColor: 'transparent',
-                  color: 'var(--text-color-light)',
-                  cursor: 'pointer',
-                }}
-              >
-                <HiX style={{ fontSize: '20px' }} />
+              <button type="button" onClick={onCancel} className="btn-icon" aria-label="Close">
+                <HiX />
               </button>
             </div>
-          </div>
+          </header>
 
-          {/* Form */}
+          {error && <p className="zen-dialog__error">{error}</p>}
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-4)' }}>
-            {/* Title */}
             <div>
               <label style={{
                 display: 'block',
@@ -328,13 +199,13 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
                 color: 'var(--text-color-dark)',
                 marginBottom: 'var(--spacing-2)',
               }}>
-                Title *
+                What is it?
               </label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g., Math Class, Work Meeting"
+                placeholder="e.g., Birthday dinner, Doctor appointment"
                 autoFocus
                 style={{
                   width: '100%',
@@ -348,7 +219,6 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
               />
             </div>
 
-            {/* Category */}
             <div>
               <label style={{
                 display: 'block',
@@ -357,54 +227,9 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
                 color: 'var(--text-color-dark)',
                 marginBottom: 'var(--spacing-2)',
               }}>
-                Category
+                Time
               </label>
-              <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, 1fr)',
-                gap: 'var(--spacing-2)',
-              }}>
-                {categories.map(cat => (
-                  <button
-                    key={cat.value}
-                    type="button"
-                    onClick={() => {
-                      setCategory(cat.value);
-                      setColor(cat.color);
-                    }}
-                    style={{
-                      padding: 'var(--spacing-2)',
-                      borderRadius: 'var(--radius-md)',
-                      border: `1px solid ${category === cat.value ? cat.color : 'var(--border-color)'}`,
-                      backgroundColor: category === cat.value ? `${cat.color}20` : 'var(--bg-color)',
-                      color: category === cat.value ? cat.color : 'var(--text-color)',
-                      fontSize: '13px',
-                      fontWeight: category === cat.value ? 600 : 400,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Time */}
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: 'var(--spacing-4)',
-            }}>
-              <div>
-                <label style={{
-                  display: 'block',
-                  fontSize: '14px',
-                  fontWeight: 500,
-                  color: 'var(--text-color-dark)',
-                  marginBottom: 'var(--spacing-2)',
-                }}>
-                  Start Time
-                </label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 'var(--spacing-2)', alignItems: 'center' }}>
                 <input
                   type="time"
                   value={startTime}
@@ -419,17 +244,7 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
                     fontSize: '14px',
                   }}
                 />
-              </div>
-              <div>
-                <label style={{
-                  display: 'block',
-                  fontSize: '14px',
-                  fontWeight: 500,
-                  color: 'var(--text-color-dark)',
-                  marginBottom: 'var(--spacing-2)',
-                }}>
-                  End Time
-                </label>
+                <span style={{ color: 'var(--text-color-light)' }}>–</span>
                 <input
                   type="time"
                   value={endTime}
@@ -447,7 +262,6 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
               </div>
             </div>
 
-            {/* Description */}
             <div>
               <label style={{
                 display: 'block',
@@ -456,11 +270,36 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
                 color: 'var(--text-color-dark)',
                 marginBottom: 'var(--spacing-2)',
               }}>
-                Description (Optional)
+                Repeat
+              </label>
+              <GlideSelect
+                fullWidth
+                ariaLabel="Repeat"
+                value={repeat}
+                options={[
+                  { value: 'none', label: "Doesn't repeat" },
+                  { value: 'daily', label: 'Daily' },
+                  { value: 'weekly', label: 'Weekly' },
+                  { value: 'weekdays', label: 'Weekdays' },
+                ]}
+                onChange={(next) => setRepeat(next)}
+                rememberPosition
+              />
+            </div>
+
+            <div>
+              <label style={{
+                display: 'block',
+                fontSize: '14px',
+                fontWeight: 500,
+                color: 'var(--text-color-dark)',
+                marginBottom: 'var(--spacing-2)',
+              }}>
+                Notes (optional)
               </label>
               <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
                 placeholder="Add any additional details..."
                 rows={3}
                 style={{
@@ -476,114 +315,15 @@ const TimetableBlockModal = ({ block, onSave, onCancel, onDelete }) => {
                 }}
               />
             </div>
-
-            {/* Recurrence */}
-            <div>
-              <label style={{
-                display: 'block',
-                fontSize: '14px',
-                fontWeight: 500,
-                color: 'var(--text-color-dark)',
-                marginBottom: 'var(--spacing-2)',
-              }}>
-                Recurrence
-              </label>
-              <select
-                value={recurrenceType}
-                onChange={(e) => setRecurrenceType(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: 'var(--spacing-3)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--input-border)',
-                  backgroundColor: 'var(--input-bg)',
-                  color: 'var(--text-color)',
-                  fontSize: '14px',
-                  marginBottom: recurrenceType === 'weekly' ? 'var(--spacing-3)' : 0,
-                }}
-              >
-                <option value="none">No Recurrence</option>
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
-              </select>
-
-              {recurrenceType === 'weekly' && (
-                <div style={{
-                  display: 'flex',
-                  gap: 'var(--spacing-2)',
-                  marginTop: 'var(--spacing-3)',
-                  flexWrap: 'wrap',
-                }}>
-                  {dayOptions.map(day => (
-                    <button
-                      key={day.value}
-                      type="button"
-                      onClick={() => toggleRecurrenceDay(day.value)}
-                      style={{
-                        padding: 'var(--spacing-2) var(--spacing-3)',
-                        borderRadius: 'var(--radius-md)',
-                        border: `1px solid ${recurrenceDays.includes(day.value) ? 'var(--primary-color)' : 'var(--border-color)'}`,
-                        backgroundColor: recurrenceDays.includes(day.value) 
-                          ? 'rgba(35, 131, 226, 0.1)' 
-                          : 'var(--bg-color)',
-                        color: recurrenceDays.includes(day.value) 
-                          ? 'var(--primary-color)' 
-                          : 'var(--text-color)',
-                        fontSize: '13px',
-                        fontWeight: recurrenceDays.includes(day.value) ? 600 : 400,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {day.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
 
-          {/* Actions */}
-          <div style={{
-            display: 'flex',
-            gap: 'var(--spacing-3)',
-            justifyContent: 'flex-end',
-            marginTop: 'var(--spacing-6)',
-            paddingTop: 'var(--spacing-4)',
-            borderTop: '1px solid var(--border-color)',
-          }}>
-            <button
-              onClick={onCancel}
-              style={{
-                padding: 'var(--spacing-3) var(--spacing-4)',
-                borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--border-color)',
-                backgroundColor: 'transparent',
-                color: 'var(--text-color)',
-                fontSize: '14px',
-                fontWeight: 500,
-                cursor: 'pointer',
-              }}
-            >
+          <div className="zen-dialog__actions" style={{ marginTop: 'var(--spacing-6)' }}>
+            <button type="button" className="btn btn-secondary" onClick={onCancel}>
               Cancel
             </button>
-            <button
-              onClick={handleSave}
-              style={{
-                padding: 'var(--spacing-3) var(--spacing-4)',
-                borderRadius: 'var(--radius-md)',
-                border: 'none',
-                backgroundColor: 'var(--primary-color)',
-                color: 'white',
-                fontSize: '14px',
-                fontWeight: 500,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 'var(--spacing-2)',
-              }}
-            >
+            <button type="button" className="btn btn-primary" onClick={handleSave}>
               <HiCheck style={{ fontSize: '18px' }} />
-              Save
+              {isEditing ? 'Save' : 'Add'}
             </button>
           </div>
         </motion.div>

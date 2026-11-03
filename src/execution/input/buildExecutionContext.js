@@ -34,6 +34,7 @@ import { resolvePlanningHorizon } from '../scheduling/planningHorizon.js';
  * @property {unknown[]} [oneOffEvents]
  * @property {unknown[]} [timetableBlocks]
  * @property {unknown[]} [googleCalendarEvents]
+ * @property {unknown[]} [microsoftCalendarEvents]
  * @property {unknown[]} [stableBlocks]
  * @property {unknown[]} [completedTasks]
  * @property {Date|string|number} [now]
@@ -113,6 +114,7 @@ export function buildExecutionContext(input = {}) {
       oneOffEvents: input.oneOffEvents,
       timetableBlocks: input.timetableBlocks,
       googleCalendarEvents: input.googleCalendarEvents,
+      microsoftCalendarEvents: input.microsoftCalendarEvents,
     },
     planFromDate,
     horizonDays

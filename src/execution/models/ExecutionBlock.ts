@@ -111,9 +111,10 @@ export interface BreakExecutionBlock extends ExecutionBlockBase {
 
   /**
    * Why this recovery exists: a micro break between sessions, a medium reset
-   * after repeated deep sessions, a long reset on a heavy day, or lunch.
+   * after repeated deep sessions, a long reset on a heavy day, lunch, or
+   * intentional free time longer than a recovery band.
    */
-  recoveryKind?: 'micro' | 'medium' | 'long' | 'lunch';
+  recoveryKind?: 'micro' | 'medium' | 'long' | 'lunch' | 'free';
 
   /** Session this recovery follows, when it was booked by the session planner. */
   afterSessionId?: string;

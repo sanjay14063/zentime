@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CALENDAR_MINUTE_HEIGHT_PX,
+  blockDurationMinutes,
   computeBlockGeometry,
   formatBlockDuration,
   validateBlockTimes,
@@ -40,5 +41,19 @@ describe('calendarBlockLayout', () => {
     expect(formatBlockDuration(45)).toBe('45 min');
     expect(formatBlockDuration(75)).toBe('1h 15m');
     expect(formatBlockDuration(120)).toBe('2h');
+  });
+
+  it('derives recovery duration from actual start and end', () => {
+    expect(blockDurationMinutes({
+      type: 'recovery',
+      startMinutes: 12 * 60,
+      endMinutes: 12 * 60 + 17,
+      duration: 15,
+    })).toBe(17);
+    expect(blockDurationMinutes({
+      sourceType: 'lunch',
+      startTime: 13 * 60,
+      endTime: 13 * 60 + 45,
+    })).toBe(45);
   });
 });

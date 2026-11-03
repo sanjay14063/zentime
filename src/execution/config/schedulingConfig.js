@@ -18,6 +18,8 @@
  * @module config/schedulingConfig
  */
 
+import { CLOCK_GRANULARITY_MINUTES } from '../scheduling/utils.js';
+
 /** @typedef {import('../models/WorkSession.ts').EnergyLevel} EnergyLevel */
 /** @typedef {import('../models/SchedulingConfig.ts').SchedulingConfig} SchedulingConfig */
 /** @typedef {import('../models/SchedulingConfig.ts').SessionKindConfig} SessionKindConfig */
@@ -50,8 +52,18 @@ export const DEFAULT_SCHEDULING_CONFIG = {
       gapPenaltyWeight: 0.20,
       /** @deprecated Use qualityWeight. Kept for backward-compatible overrides. */
       energyFitWeight: 0.35,
-      /** @deprecated No longer applied — gap and density scoring replace it. */
-      delayPenaltyPerHour: 0,
+      /**
+       * Placement points (0–100 scale) the day's first session loses per hour it
+       * opens after the earliest feasible start. Without it, gap shape (which
+       * prefers splitting a window in half) and slot quality let a light day sit
+       * idle until mid-afternoon. A full peak-window match is worth roughly 11–12
+       * points to a high- or medium-energy session, so at 5/hour a peak can
+       * justify waiting about two hours, never a whole morning or afternoon.
+       * Later sessions are anchored to the previous session instead.
+       */
+      delayPenaltyPerHour: 5,
+      /** Ceiling on the first-session delay penalty. */
+      maxDelayPenalty: 30,
     },
 
     kinds: {
@@ -110,6 +122,20 @@ export const DEFAULT_SCHEDULING_CONFIG = {
       afterFocusMinutes: 240,
     },
 
+    /**
+     * When a session earns an explicit recovery block. A short session does not
+     * need its own break: booking one after every 25–45 minute session spreads a
+     * small amount of work across hours. A break is booked once the session
+     * itself reaches `breakAfterSessionMinutes`, or once back-to-back shorter
+     * sessions accumulate `breakAfterFocusMinutes` since the last break. Medium
+     * and long recovery (deep-session count, `long.afterFocusMinutes`) always
+     * apply. Sessions that have not earned a break are separated by
+     * `shortTransitionMinutes`.
+     */
+    breakAfterSessionMinutes: 60,
+    breakAfterFocusMinutes: 90,
+    shortTransitionMinutes: 5,
+
     /** Tasks batched inside one session run back to back by design. */
     withinSessionMinutes: 0,
 
@@ -118,10 +144,17 @@ export const DEFAULT_SCHEDULING_CONFIG = {
 
     /** Recovery is pointless if no work can follow it in the window. */
     requireFollowingWorkMinutes: 15,
+
+    /** Interior leftover time longer than a recovery band. */
+    freeTimeTitle: 'Recovery / Free time',
   },
 
   lunch: {
-    enabled: true,
+    /**
+     * Off unless opted in. Calendar or school lunch already occupies midday;
+     * inventing another lunch block is incorrect.
+     */
+    enabled: false,
     /** Band the break may fall inside (minutes since midnight). */
     earliestMinutes: 11 * 60 + 30,
     latestMinutes: 14 * 60,
@@ -140,7 +173,7 @@ export const DEFAULT_SCHEDULING_CONFIG = {
      * a 25-minute session kind needs a 5-minute grid, since a 25-minute task
      * snapped onto a 15-minute grid becomes 30 and would never fit.
      */
-    granularityMinutes: 15,
+    granularityMinutes: 5,
     /** Prefer batching tasks from the project already in the session. */
     batchSameProject: true,
     /** Allow a second pass that ignores energy compatibility. */
@@ -199,7 +232,7 @@ export const DEFAULT_SCHEDULING_CONFIG = {
      * An unused stretch at least this long reads as a hole in the day rather
      * than recovery, and is penalised when other work could have filled it.
      */
-    maxIdleGapMinutes: 240,
+    maxIdleGapMinutes: 90,
 
     /**
      * When unscheduled work exists, interior gaps at least this long are treated
@@ -323,6 +356,7 @@ export function resolveSchedulingConfig(overrides) {
     fill: {
       ...merged.fill,
       minTaskMinutes: Math.max(5, Math.round(merged.fill.minTaskMinutes)),
+      granularityMinutes: CLOCK_GRANULARITY_MINUTES,
     },
   };
 }

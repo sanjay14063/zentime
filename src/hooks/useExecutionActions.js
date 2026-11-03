@@ -15,6 +15,7 @@ import { buildTaskBehaviorUpdate } from '../services/taskBehaviorEngine';
 import { buildTaskCompletionMetadata } from '../services/taskExecutionMetadata';
 import { TASK_STATUS } from '../services/normalization';
 import { usePomodoro } from '../contexts/PomodoroContext';
+import { trackTaskCompleted } from '../services/analytics';
 
 /**
  * @returns {{
@@ -98,7 +99,10 @@ export function useExecutionActions() {
     if (!task?.id) return null;
     setWorking(task);
     if (!isRunning || currentSessionType !== 'focus') {
-      startTimer();
+      startTimer({
+        associatedTaskId: task.id,
+        associatedProjectId: task.projectId || null,
+      });
     }
     try {
       await updateDoc(doc(db, 'tasks', task.id), buildTaskBehaviorUpdate(task, 'start'));
@@ -157,6 +161,10 @@ export function useExecutionActions() {
 
     if (completed) {
       dispatch({ type: 'SET_ACTIVE_TASK', payload: null });
+    }
+
+    if (completed && !task.completed) {
+      trackTaskCompleted();
     }
 
     await updateDoc(doc(db, 'tasks', task.id), {

@@ -5,6 +5,8 @@ import { runSchedulerV1 } from '../scheduling/schedulerV1.js';
 import { buildExecutionContext } from '../input/buildExecutionContext.js';
 import { validateExecutionContext } from '../validation/validateExecutionContext.js';
 import { rangesOverlapMinutes } from '../scheduling/utils.js';
+import { validateScheduleHardConstraints } from '../constraints/validateScheduleHardConstraints.js';
+import { buildTaskContext } from '../optimization/buildTaskContext.js';
 import {
   BASE,
   baseScheduleInput,
@@ -117,6 +119,18 @@ describe('stress: dependencies and conflicts', () => {
   it('includes recurring anchors as commitments', () => {
     const result = runSchedule(recurringAnchorInput());
     expect(result.timeline.blocks.some((b) => b.type === ExecutionBlockType.COMMITMENT)).toBe(true);
+  });
+
+  it('never ships an optimized timeline that fails hard constraints', () => {
+    const result = runSchedule(calendarConflictInput());
+    const schedulerOnly = runSchedulerV1(result.context);
+    const check = validateScheduleHardConstraints(result.timeline, result.context, {
+      commitmentReference: schedulerOnly.timeline,
+      taskContext: buildTaskContext(result.context.tasks),
+    });
+
+    expect(check.valid).toBe(true);
+    expect(result.optimization?.revertedFromInvalidOptimization).not.toBe(true);
   });
 });
 

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { db, auth } from '../firebase/config';
 import { collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
+import { useDialog } from '../contexts/DialogContext';
+import GlideSelect from './GlideSelect';
 import './EnergyPreferences.css';
 
 const daysOfWeek = [
@@ -16,6 +18,7 @@ const EnergyPreferences = () => {
   const [endTime, setEndTime] = useState('12:00');
   const [editingWindow, setEditingWindow] = useState(null);
   const [error, setError] = useState('');
+  const { confirm } = useDialog();
 
   useEffect(() => {
     const unsubscribe = auth.onAuthStateChanged(user => {
@@ -99,7 +102,14 @@ const EnergyPreferences = () => {
   };
 
   const handleDeleteWindow = async (windowId) => {
-    if (!currentUser || !window.confirm('Are you sure you want to delete this energy window?')) return;
+    if (!currentUser) return;
+    const confirmed = await confirm({
+      title: 'Delete energy window?',
+      message: 'Are you sure you want to delete this energy window?',
+      confirmLabel: 'Delete window',
+    });
+    if (!confirmed) return;
+
     try {
       await deleteDoc(doc(db, 'energy_patterns', windowId));
     } catch (err) {
@@ -132,29 +142,36 @@ const EnergyPreferences = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
           <div>
             <label htmlFor="dayOfWeek" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Day of Week</label>
-            <select
+            <GlideSelect
               id="dayOfWeek"
-              className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+              className="mt-1"
+              fullWidth
+              ariaLabel="Day of week"
               value={selectedDay}
-              onChange={(e) => setSelectedDay(e.target.value)}
-            >
-              {daysOfWeek.map(day => (
-                <option key={day} value={day}>{day.charAt(0).toUpperCase() + day.slice(1)}</option>
-              ))}
-            </select>
+              options={daysOfWeek.map((day) => ({
+                value: day,
+                label: day.charAt(0).toUpperCase() + day.slice(1),
+              }))}
+              onChange={(next) => setSelectedDay(next)}
+              rememberPosition
+            />
           </div>
 
           <div>
             <label htmlFor="type" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Type</label>
-            <select
+            <GlideSelect
               id="type"
-              className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+              className="mt-1"
+              fullWidth
+              ariaLabel="Energy window type"
               value={selectedType}
-              onChange={(e) => setSelectedType(e.target.value)}
-            >
-              <option value="high_focus">High Focus</option>
-              <option value="low_energy">Low Energy</option>
-            </select>
+              options={[
+                { value: 'high_focus', label: 'High Focus' },
+                { value: 'low_energy', label: 'Low Energy' },
+              ]}
+              onChange={(next) => setSelectedType(next)}
+              rememberPosition
+            />
           </div>
 
           <div>

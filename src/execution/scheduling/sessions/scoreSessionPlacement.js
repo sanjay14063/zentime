@@ -18,6 +18,7 @@
 /** @typedef {import('../../models/SchedulingConfig.ts').SchedulingConfig} SchedulingConfig */
 
 import { resolveSeparationMinutes } from '../../config/resolveAdaptiveRecovery.js';
+import { CLOCK_GRANULARITY_MINUTES, ceilToClockGrid, isClockAligned } from '../utils.js';
 
 /**
  * @param {number} value
@@ -77,9 +78,9 @@ export function enumerateSessionStarts({
   peakRanges = [],
   minSpanMinutes,
 }) {
-  const step = Math.max(1, config.fill.granularityMinutes);
+  const step = Math.max(CLOCK_GRANULARITY_MINUTES, config.fill.granularityMinutes || CLOCK_GRANULARITY_MINUTES);
   const minSpan = minSpanMinutes ?? config.fill.minTaskMinutes;
-  const earliest = window.startMinutes;
+  const earliest = ceilToClockGrid(window.startMinutes, step);
   const latest = window.endMinutes - minSpan;
 
   if (latest < earliest) return [];
@@ -94,8 +95,11 @@ export function enumerateSessionStarts({
   if (config.session.startSelection.seekPeakWindows) {
     for (const peak of peakRanges) {
       for (const boundary of [peak.startMinutes, peak.endMinutes]) {
-        if (boundary < earliest || boundary > latest) continue;
-        starts.add(boundary);
+        const aligned = isClockAligned(boundary, step)
+          ? boundary
+          : ceilToClockGrid(boundary, step);
+        if (aligned < earliest || aligned > latest) continue;
+        starts.add(aligned);
       }
     }
   }
@@ -153,7 +157,7 @@ export function sessionFootprint({
  * @param {number} [params.poolMinutes=0]
  * @param {number} [params.sessionMinutes=0]
  * @param {number} [params.remainingCapacity=0]
- * @param {number} [params.otherWindowsMinutes=0]
+ * @param {boolean} [params.windowEndsDay=false] No free window follows this one today
  * @returns {number} 0–100, higher is better
  */
 function scoreGapShape({
@@ -164,7 +168,7 @@ function scoreGapShape({
   poolMinutes = 0,
   sessionMinutes = 0,
   remainingCapacity = 0,
-  otherWindowsMinutes = 0,
+  windowEndsDay = false,
 }) {
   const minTask = config.fill.minTaskMinutes;
   const sessionMin = config.session.minMinutes;
@@ -176,60 +180,51 @@ function scoreGapShape({
     ?? config.session.kinds.focused?.minMinutes
     ?? 30;
   const deepMin = config.session.kinds.deep?.minMinutes ?? 75;
-  const fragments = fragmentsAfterPlacement(window, blockedFrom, blockedTo, minTask);
-
-  if (fragments.length === 0) return 100;
-
   const demandAfter = Math.min(
     Math.max(0, poolMinutes - sessionMinutes),
     Math.max(0, remainingCapacity - sessionMinutes)
   );
-  const elsewhereCapacity = Math.max(0, otherWindowsMinutes);
-  const effectiveMaxIdle = demandAfter >= minTask
-    ? Math.min(maxIdle, interiorGapWarn)
-    : maxIdle;
 
-  const penalized = fragments.map((fragment) => {
-    let remaining = fragment.minutes;
-    if (demandAfter >= minTask && remaining >= sessionMin) {
-      remaining = Math.max(0, remaining - Math.min(remaining, demandAfter));
-    }
-    if (remaining > 0 && elsewhereCapacity >= demandAfter && demandAfter >= minTask) {
-      remaining = Math.max(0, remaining - Math.min(remaining, demandAfter));
-    }
-    return remaining;
-  });
+  // In the day's last window the trailing fragment is not a hole: follow-on
+  // sessions attach right after this one (continuation), and whatever is left is
+  // the day finishing early. Only idle *before* the session can become dead
+  // time. Counting the trailing fragment made a mid-window start (two half-size
+  // fragments) beat starting at the window's opening, which is a main reason a
+  // light day's work slid hours later.
+  const fragments = fragmentsAfterPlacement(window, blockedFrom, blockedTo, minTask)
+    .filter((fragment) => !(windowEndsDay && fragment.startMinutes >= blockedTo));
 
-  const sizes = penalized.filter((m) => m > 0);
-  if (sizes.length === 0) return 100;
-
+  if (fragments.length === 0) return 100;
+  const sizes = fragments.map((fragment) => fragment.minutes);
   const maxGap = Math.max(...sizes);
   const windowSize = window.endMinutes - window.startMinutes;
-  const idleTotal = fragments.reduce((sum, f) => sum + f.minutes, 0);
+  const idleTotal = sizes.reduce((sum, minutes) => sum + minutes, 0);
 
   let score = 100;
 
-  if (maxGap > effectiveMaxIdle) {
-    score -= Math.min(70, ((maxGap - effectiveMaxIdle) / Math.max(effectiveMaxIdle, 1)) * 35);
+  // Remaining work does not occupy a hole by itself. Rank leftover size against
+  // the window so a 90-minute leftover still beats a 5-hour leftover.
+  if (demandAfter >= minTask) {
+    score -= Math.min(70, (maxGap / Math.max(windowSize, 1)) * 55);
+  } else if (maxGap > maxIdle) {
+    score -= Math.min(35, ((maxGap - maxIdle) / Math.max(maxIdle, 1)) * 18);
   }
 
-  const rawSizes = fragments.map((f) => f.minutes);
-  for (const raw of rawSizes) {
+  for (const raw of sizes) {
     if (raw > wasteThreshold && raw < deepMin) {
       score -= Math.min(25, ((raw - wasteThreshold) / wasteThreshold) * 12);
     }
   }
   if (fragments.length === 2) {
-    const sorted = [...rawSizes].sort((a, b) => a - b);
+    const sorted = [...sizes].sort((a, b) => a - b);
     const [smaller, larger] = sorted;
-    const largerPenalized = Math.max(...sizes);
-    if (larger > effectiveMaxIdle * 0.4 && smaller < larger * 0.2 && largerPenalized > effectiveMaxIdle * 0.5) {
+    if (demandAfter >= minTask && larger > interiorGapWarn && smaller < larger * 0.2) {
       score -= 35;
     }
   }
 
   const idleRatio = windowSize > 0 ? idleTotal / windowSize : 0;
-  if (idleRatio > 0.45 && maxGap > config.session.minMinutes * 2) {
+  if (demandAfter >= minTask && idleRatio > 0.45 && maxGap > sessionMin * 2) {
     score -= idleRatio * 25;
   }
 
@@ -244,6 +239,7 @@ function scoreGapShape({
  * @param {SchedulingConfig} params.config
  * @param {number} params.poolMinutes
  * @param {number} params.remainingCapacity
+ * @param {number} [params.sessionMinutes=0]
  * @param {number} [params.otherWindowsMinutes=0]
  * @returns {number} 0–100
  */
@@ -254,6 +250,7 @@ function scoreFlexibility({
   config,
   poolMinutes,
   remainingCapacity,
+  sessionMinutes = 0,
   otherWindowsMinutes = 0,
 }) {
   const minTask = config.fill.minTaskMinutes;
@@ -262,8 +259,17 @@ function scoreFlexibility({
   const fragments = fragmentsAfterPlacement(window, blockedFrom, blockedTo, minTask);
 
   let score = 55;
-  const sessionReady = fragments.filter((f) => f.minutes >= sessionMin).length;
-  score += sessionReady * 12;
+  // A second session-ready fragment only adds flexibility when the remaining
+  // work cannot fit in the largest one. Crediting every fragment rewarded
+  // opening a session mid-window (two fragments) over at its start (one equally
+  // usable fragment), one of the biases that delayed light days.
+  const sessionReady = fragments.filter((f) => f.minutes >= sessionMin);
+  const demandAfter = Math.max(0, Math.min(poolMinutes, remainingCapacity) - sessionMinutes);
+  const largestFragment = sessionReady.reduce((max, f) => Math.max(max, f.minutes), 0);
+  const usefulReady = sessionReady.length >= 2 && demandAfter > largestFragment
+    ? 2
+    : Math.min(1, sessionReady.length);
+  score += usefulReady * 12;
 
   const awkward = fragments.filter(
     (f) => f.minutes >= minTask && f.minutes < awkwardMax
@@ -347,6 +353,7 @@ function scoreDensity({
  * @param {number} [params.dayPlannedMinutes]
  * @param {number} [params.dayTargetMinutes]
  * @param {number} [params.otherWindowsMinutes=0]
+ * @param {boolean} [params.windowEndsDay=false] No free window follows this one today
  * @returns {{ total: number, gap: number, flexibility: number, density: number, quality: number }}
  */
 export function scoreSessionPlacement({
@@ -361,6 +368,7 @@ export function scoreSessionPlacement({
   dayPlannedMinutes = 0,
   dayTargetMinutes = 0,
   otherWindowsMinutes = 0,
+  windowEndsDay = false,
 }) {
   const sel = config.session.startSelection;
   const { blockedFrom, blockedTo } = sessionFootprint({
@@ -397,6 +405,7 @@ export function scoreSessionPlacement({
     config,
     poolMinutes,
     remainingCapacity,
+    sessionMinutes,
     otherWindowsMinutes,
   });
   const gap = scoreGapShape({
@@ -408,6 +417,7 @@ export function scoreSessionPlacement({
     sessionMinutes,
     remainingCapacity,
     otherWindowsMinutes,
+    windowEndsDay,
   });
 
   const total = (

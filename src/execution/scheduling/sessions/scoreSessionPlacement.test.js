@@ -12,6 +12,14 @@ import { parsePeakRanges } from '../slotQuality.js';
 const config = resolveSchedulingConfig();
 
 describe('enumerateSessionStarts', () => {
+  it('snaps unaligned window edges onto the 5-minute clock grid', () => {
+    const window = { dateKey: '2026-08-05', startMinutes: 16 * 60 + 32, endMinutes: 20 * 60 };
+    const starts = enumerateSessionStarts({ window, config });
+    expect(starts[0]).toBe(16 * 60 + 35);
+    expect(starts.every((start) => start % 5 === 0)).toBe(true);
+    expect(starts).not.toContain(16 * 60 + 32);
+  });
+
   it('offers every grid position in a long window, not just the edges', () => {
     const window = { dateKey: '2026-08-05', startMinutes: 8 * 60, endMinutes: 18 * 60 };
     const starts = enumerateSessionStarts({ window, config });
@@ -125,7 +133,7 @@ describe('selectSessionSlot', () => {
     },
   ];
 
-  it('does not always pick the earliest feasible start in a long window', () => {
+  it('opens the first session at the window start when later slots are only marginally better', () => {
     const windows = [{ dateKey: '2026-08-05', startMinutes: 8 * 60, endMinutes: 18 * 60 }];
 
     const slot = selectSessionSlot({
@@ -141,12 +149,60 @@ describe('selectSessionSlot', () => {
       dayTargetMinutes: 400,
     });
 
+    // 08:00–09:30 already overlaps the 09:00 peak; waiting an hour buys little.
+    expect(slot).not.toBeNull();
+    expect(slot.startMinutes).toBe(windows[0].startMinutes);
+  });
+
+  it('still waits for a clearly better slot within reach', () => {
+    const windows = [{ dateKey: '2026-08-05', startMinutes: 8 * 60, endMinutes: 18 * 60 }];
+
+    const slot = selectSessionSlot({
+      windows,
+      pool: [pool[0]],
+      config,
+      slotOptions: { ...slotOptions, peakHourRanges: ['10:00-12:00'] },
+      peakRanges: parsePeakRanges(['10:00-12:00']),
+      remainingCapacity: 400,
+      relaxEnergy: false,
+      dateKey: '2026-08-05',
+      dayPlannedMinutes: 0,
+      dayTargetMinutes: 90,
+    });
+
     expect(slot).not.toBeNull();
     expect(slot.startMinutes).toBeGreaterThan(windows[0].startMinutes);
+    expect(slot.startMinutes + 90).toBeGreaterThan(10 * 60);
+    expect(slot.startMinutes).toBeLessThanOrEqual(10 * 60);
+  });
+
+  it('does not hold the first session for a distant peak', () => {
+    const windows = [{ dateKey: '2026-08-05', startMinutes: 8 * 60, endMinutes: 18 * 60 }];
+
+    const slot = selectSessionSlot({
+      windows,
+      pool: [pool[0]],
+      config,
+      slotOptions: { ...slotOptions, peakHourRanges: ['15:00-17:00'] },
+      peakRanges: parsePeakRanges(['15:00-17:00']),
+      remainingCapacity: 400,
+      relaxEnergy: false,
+      dateKey: '2026-08-05',
+      dayPlannedMinutes: 0,
+      dayTargetMinutes: 90,
+    });
+
+    expect(slot).not.toBeNull();
+    expect(slot.startMinutes).toBeLessThan(10 * 60);
   });
 
   it('breaks score ties by preferring placements that leave less idle gap', () => {
-    const windows = [{ dateKey: '2026-08-05', startMinutes: 8 * 60, endMinutes: 18 * 60 }];
+    // A later window keeps the first one from being the day's last, so its
+    // trailing fragment still counts as a potential hole.
+    const windows = [
+      { dateKey: '2026-08-05', startMinutes: 8 * 60, endMinutes: 18 * 60 },
+      { dateKey: '2026-08-05', startMinutes: 19 * 60, endMinutes: 20 * 60 },
+    ];
     const adminPool = [
       {
         task: { id: 'x', title: 'Admin', status: 'pending' },
@@ -174,6 +230,7 @@ describe('selectSessionSlot', () => {
           densityWeight: 0,
           flexibilityWeight: 0,
           gapPenaltyWeight: 0,
+          delayPenaltyPerHour: 0,
         },
       },
     });
@@ -195,8 +252,9 @@ describe('selectSessionSlot', () => {
 });
 
 describe('startSelection config', () => {
-  it('defaults delay penalty to zero and weights gap reduction', () => {
-    expect(DEFAULT_SCHEDULING_CONFIG.session.startSelection.delayPenaltyPerHour).toBe(0);
+  it('penalises first-session delay and weights gap reduction', () => {
+    expect(DEFAULT_SCHEDULING_CONFIG.session.startSelection.delayPenaltyPerHour).toBeGreaterThan(0);
+    expect(Number.isFinite(DEFAULT_SCHEDULING_CONFIG.session.startSelection.maxDelayPenalty)).toBe(true);
     expect(DEFAULT_SCHEDULING_CONFIG.session.startSelection.gapPenaltyWeight).toBeGreaterThan(0);
     expect(DEFAULT_SCHEDULING_CONFIG.session.startSelection.densityWeight).toBeGreaterThan(0);
   });

@@ -132,7 +132,29 @@ describe('slotQuality', () => {
 });
 
 describe('energy-aware scheduling', () => {
-  it('places demanding work in user peak hours when available', () => {
+  it('places demanding work in user peak hours when the peak is within reach', () => {
+    const context = validateExecutionContext(buildExecutionContext({
+      now: new Date(`${BASE}T08:00:00.000Z`),
+      timezone: 'UTC',
+      planFromDate: BASE,
+      settings: { workingHoursStart: '08:00', workingHoursEnd: '20:00' },
+      preferences: { peakHourRanges: ['10:00-12:00'] },
+      schedulingConfig: { lunch: { enabled: false } },
+      tasks: [{ id: 'deep', title: 'Research thesis', estimatedDuration: 90, energy: 'high' }],
+    }));
+
+    const result = runSchedulerV1(context);
+    const deep = result.timeline.blocks.find(
+      (b) => b.type === ExecutionBlockType.TASK && b.taskId === 'deep'
+    );
+
+    expect(deep).toBeTruthy();
+    expect(deep.startMinutes).toBeGreaterThan(480);
+    const overlap = Math.min(deep.endMinutes, 720) - Math.max(deep.startMinutes, 600);
+    expect(overlap).toBeGreaterThanOrEqual(45);
+  });
+
+  it('does not leave the day idle for hours waiting for a distant peak', () => {
     const context = validateExecutionContext(buildExecutionContext({
       now: new Date(`${BASE}T10:00:00.000Z`),
       timezone: 'UTC',
@@ -150,24 +172,15 @@ describe('energy-aware scheduling', () => {
     }));
 
     const result = runSchedulerV1(context);
-    const deep = result.timeline.blocks.find(
-      (b) => b.type === ExecutionBlockType.TASK && b.taskId === 'deep'
-    );
-    const admin = result.timeline.blocks.find(
-      (b) => b.type === ExecutionBlockType.TASK && b.taskId === 'admin'
-    );
+    const today = result.timeline.blocks
+      .filter((b) => b.type === ExecutionBlockType.TASK && b.dateKey === BASE)
+      .sort((a, b) => a.startMinutes - b.startMinutes);
 
-    expect(deep).toBeTruthy();
-    expect(admin).toBeTruthy();
-
-    const deepMid = ((deep.startMinutes + deep.endMinutes) / 2);
-
-    expect(deepMid).toBeGreaterThanOrEqual(840);
-    expect(deepMid).toBeLessThan(1020);
-
-    const deepPlacement = result.placements.find((p) => p.taskId === 'deep');
-    const adminPlacement = result.placements.find((p) => p.taskId === 'admin');
-    expect(deepPlacement?.slotQuality ?? 0).toBeGreaterThan(adminPlacement?.slotQuality ?? 0);
+    expect(result.unscheduledTasks).toHaveLength(0);
+    expect(today).toHaveLength(5);
+    // Work begins within half an hour of "now"; nothing waits four hours for 14:00.
+    expect(today[0].startMinutes).toBeLessThanOrEqual(10 * 60 + 30);
+    expect(today[today.length - 1].endMinutes).toBeLessThanOrEqual(14 * 60);
   });
 
   it('records slot quality on placement records', () => {

@@ -8,6 +8,7 @@ import {
   normalizeSubtasks,
   removeSubtask,
   reorderSubtasks,
+  serializeSubtasks,
   toggleSubtask,
   updateSubtask,
 } from './subtasks.js';
@@ -21,8 +22,18 @@ describe('subtasks', () => {
     expect(result[0].title).toBe('Legacy item');
   });
 
-  it('filters empty titles', () => {
-    expect(normalizeSubtasks([{ id: '1', title: '  ', completed: false }])).toHaveLength(0);
+  it('keeps titled items and drops untitled rows that have no id', () => {
+    expect(normalizeSubtasks([{ title: '  ', completed: false }])).toHaveLength(0);
+    expect(normalizeSubtasks([{ id: 'draft-1', title: '', completed: false }])).toEqual([
+      expect.objectContaining({ id: 'draft-1', title: '' }),
+    ]);
+  });
+
+  it('creates empty checklist drafts for inline add', () => {
+    const subtask = createSubtask('', { order: 0 });
+    expect(subtask.title).toBe('');
+    expect(subtask.id).toBeTruthy();
+    expect(subtask.estimatedDuration).toBeNull();
   });
 
   it('computes progress', () => {
@@ -107,12 +118,27 @@ describe('subtasks', () => {
     expect(getEffectiveTaskDuration(task)).toBe(50);
   });
 
-  it('falls back to parent duration when subtasks lack durations', () => {
+  it('falls back to parent duration when checklist items have no duration', () => {
     const task = {
       estimatedDuration: 90,
       subtasks: [{ id: 'a', title: 'A', completed: false, order: 0 }],
     };
     expect(getEffectiveTaskDuration(task)).toBe(90);
+  });
+
+  it('does not treat empty checklist drafts as duration', () => {
+    const task = {
+      estimatedDuration: 45,
+      subtasks: [{ id: 'draft-1', title: '', completed: false, order: 0 }],
+    };
+    expect(getEffectiveTaskDuration(task)).toBe(45);
+  });
+
+  it('serializes empty titled drafts instead of dropping them', () => {
+    const serialized = serializeSubtasks([{ id: 'draft-1', title: '', completed: false, order: 0 }]);
+    expect(serialized).toEqual([
+      expect.objectContaining({ id: 'draft-1', title: '' }),
+    ]);
   });
 
   it('normalizes empty description', () => {

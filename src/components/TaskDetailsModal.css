@@ -157,9 +157,20 @@
   margin-top: 0;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 768px) {
   .task-details-modal {
-    padding: var(--spacing-5);
+    width: 100%;
+    max-width: none;
+    max-height: min(88dvh, 720px);
+    border-radius: var(--radius-overlay) var(--radius-overlay) var(--radius-md) var(--radius-md);
+    padding: var(--spacing-5) var(--spacing-4);
+    padding-bottom: calc(var(--spacing-5) + env(safe-area-inset-bottom));
+  }
+
+  .task-details-modal input,
+  .task-details-modal textarea,
+  .task-details-modal select {
+    font-size: 16px;
   }
 
   .zen-action-row {
@@ -168,5 +179,7 @@
 
   .zen-action-row .btn {
     width: 100%;
+    min-height: 44px;
+    justify-content: center;
   }
 }

@@ -1,0 +1,157 @@
+.coach-mark {
+  position: fixed;
+  z-index: 1500;
+  width: min(320px, calc(100vw - 24px));
+  padding: var(--spacing-3) var(--spacing-4) var(--spacing-3);
+  border-radius: var(--radius-pane);
+  border: 1px solid color-mix(in srgb, var(--primary-color) 45%, var(--border-color));
+  background: var(--panel, var(--surface-elevated, var(--secondary-bg)));
+  box-shadow: var(--shadow-md);
+  color: var(--text-color);
+}
+
+.light-mode .coach-mark {
+  background: var(--surface-card, #fff);
+}
+
+.coach-mark__arrow {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: inherit;
+  border: inherit;
+  transform: rotate(45deg);
+}
+
+.coach-mark--bottom .coach-mark__arrow {
+  top: -7px;
+  left: calc(var(--coach-mark-arrow) - 6px);
+  border-right: none;
+  border-bottom: none;
+}
+
+.coach-mark--top .coach-mark__arrow {
+  bottom: -7px;
+  left: calc(var(--coach-mark-arrow) - 6px);
+  border-left: none;
+  border-top: none;
+}
+
+.coach-mark--right .coach-mark__arrow {
+  left: -7px;
+  top: calc(var(--coach-mark-arrow) - 6px);
+  border-right: none;
+  border-top: none;
+}
+
+.coach-mark--left .coach-mark__arrow {
+  right: -7px;
+  top: calc(var(--coach-mark-arrow) - 6px);
+  border-left: none;
+  border-bottom: none;
+}
+
+.coach-mark__header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.coach-mark__icon {
+  flex-shrink: 0;
+  color: var(--primary-color);
+}
+
+.coach-mark__title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--text-color-dark, var(--text-color));
+}
+
+.coach-mark__close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-right: -6px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.coach-mark__close:hover {
+  background: var(--hover-bg);
+  color: var(--text-color);
+}
+
+.coach-mark__close:focus-visible,
+.coach-mark .btn:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
+.coach-mark__body {
+  position: relative;
+  margin: var(--spacing-1) 0 var(--spacing-3);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--text-color-light);
+}
+
+.coach-mark__footer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+.coach-mark__count {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.coach-mark__actions {
+  display: flex;
+  gap: var(--spacing-1);
+}
+
+.coach-mark__ring {
+  position: fixed;
+  z-index: 1499;
+  pointer-events: none;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 2px var(--primary-color), 0 0 0 6px color-mix(in srgb, var(--primary-color) 22%, transparent);
+  animation: coach-mark-ring 1.8s ease-in-out infinite;
+}
+
+@keyframes coach-mark-ring {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+.coach-mark__live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coach-mark__ring {
+    animation: none;
+  }
+}

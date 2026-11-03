@@ -9,11 +9,12 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { HiX, HiCheck } from 'react-icons/hi';
-import { createRecurringAnchor } from '../services/dataModels';
-import { db } from '../firebase/config';
+import { buildRecurringAnchorUpdate, createRecurringAnchor } from '../services/dataModels';
+import { auth, db } from '../firebase/config';
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
+import GlideSelect from './GlideSelect';
 
-const RecurringAnchorForm = ({ anchor, onSave, onCancel, userId }) => {
+const RecurringAnchorForm = ({ anchor, onSave, onCancel }) => {
   const [title, setTitle] = useState(anchor?.title || '');
   const [type, setType] = useState(anchor?.type || 'other');
   const [startTime, setStartTime] = useState(anchor?.startTime || '09:00');
@@ -34,21 +35,23 @@ const RecurringAnchorForm = ({ anchor, onSave, onCancel, userId }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
-    const anchorData = createRecurringAnchor({
+    const ownerId = auth.currentUser?.uid;
+    if (!ownerId) return;
+
+    const fields = {
       title,
       type,
       startTime,
       endTime,
       daysOfWeek,
       rigidityLevel,
-    }, userId);
+    };
 
     try {
       if (anchor?.id) {
-        await updateDoc(doc(db, 'recurring_anchors', anchor.id), anchorData);
+        await updateDoc(doc(db, 'recurring_anchors', anchor.id), buildRecurringAnchorUpdate(fields));
       } else {
-        await addDoc(collection(db, 'recurring_anchors'), anchorData);
+        await addDoc(collection(db, 'recurring_anchors'), createRecurringAnchor(fields, ownerId));
       }
       onSave();
     } catch (error) {
@@ -74,9 +77,9 @@ const RecurringAnchorForm = ({ anchor, onSave, onCancel, userId }) => {
       }}
     >
       <motion.div
-        initial={{ scale: 0.95, y: 20 }}
-        animate={{ scale: 1, y: 0 }}
-        exit={{ scale: 0.95, y: 20 }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
         onClick={(e) => e.stopPropagation()}
         style={{
           backgroundColor: 'var(--secondary-bg)',
@@ -160,28 +163,23 @@ const RecurringAnchorForm = ({ anchor, onSave, onCancel, userId }) => {
             }}>
               Type
             </label>
-            <select
+            <GlideSelect
+              fullWidth
+              ariaLabel="Anchor type"
               value={type}
-              onChange={(e) => setType(e.target.value)}
-              style={{
-                width: '100%',
-                padding: 'var(--spacing-3)',
-                borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--input-border)',
-                backgroundColor: 'var(--input-bg)',
-                color: 'var(--text-color)',
-                fontSize: '14px',
-              }}
-            >
-              <option value="work">Work</option>
-              <option value="school">School</option>
-              <option value="sports">Sports</option>
-              <option value="gym">Gym</option>
-              <option value="commute">Commute</option>
-              <option value="meal">Meal</option>
-              <option value="sleep">Sleep</option>
-              <option value="other">Other</option>
-            </select>
+              options={[
+                { value: 'work', label: 'Work' },
+                { value: 'school', label: 'School' },
+                { value: 'sports', label: 'Sports' },
+                { value: 'gym', label: 'Gym' },
+                { value: 'commute', label: 'Commute' },
+                { value: 'meal', label: 'Meal' },
+                { value: 'sleep', label: 'Sleep' },
+                { value: 'other', label: 'Other' },
+              ]}
+              onChange={(next) => setType(next)}
+              rememberPosition
+            />
           </div>
 
           <div style={{
@@ -271,7 +269,7 @@ const RecurringAnchorForm = ({ anchor, onSave, onCancel, userId }) => {
                       padding: 'var(--spacing-2) var(--spacing-3)',
                       borderRadius: 'var(--radius-md)',
                       border: `1px solid ${isSelected ? 'var(--primary-color)' : 'var(--border-color)'}`,
-                      backgroundColor: isSelected ? 'rgba(35, 131, 226, 0.1)' : 'var(--bg-color)',
+                      backgroundColor: isSelected ? 'var(--primary-tint)' : 'var(--bg-color)',
                       color: isSelected ? 'var(--primary-color)' : 'var(--text-color)',
                       fontSize: '14px',
                       fontWeight: isSelected ? 600 : 400,
@@ -296,22 +294,19 @@ const RecurringAnchorForm = ({ anchor, onSave, onCancel, userId }) => {
             }}>
               Rigidity Level
             </label>
-            <select
+            <GlideSelect
+              fullWidth
+              ariaLabel="Rigidity level"
               value={rigidityLevel}
-              onChange={(e) => setRigidityLevel(e.target.value)}
-              style={{
-                width: '100%',
-                padding: 'var(--spacing-3)',
-                borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--input-border)',
-                backgroundColor: 'var(--input-bg)',
-                color: 'var(--text-color)',
-                fontSize: '14px',
-              }}
-            >
-              <option value="hard">Hard (Cannot move)</option>
-              <option value="soft">Soft (Can shift ±30min)</option>
-            </select>
+              options={[
+                { value: 'hard', label: 'Fixed — keep this time', tag: 'Fixed' },
+                { value: 'preferred', label: 'Preferred — keep if possible', tag: 'Preferred' },
+                { value: 'soft', label: 'Flexible — stay scheduled, time can move', tag: 'Flexible' },
+              ]}
+              showTags
+              onChange={(next) => setRigidityLevel(next)}
+              rememberPosition
+            />
           </div>
 
           <div style={{

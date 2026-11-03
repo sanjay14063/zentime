@@ -461,6 +461,7 @@ describe('day policy is configurable', () => {
     });
 
     expect(strict.scores.idle).toBeGreaterThan(lenient.scores.idle);
-    expect(DAY_POLICY.maxIdleGapMinutes).toBe(240);
+    expect(DAY_POLICY.maxIdleGapMinutes).toBe(DEFAULT_SCHEDULING_CONFIG.day.maxIdleGapMinutes);
+    expect(DAY_POLICY.maxIdleGapMinutes).toBe(90);
   });
 });

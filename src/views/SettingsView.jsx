@@ -1,34 +1,35 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { motion } from 'framer-motion';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { usePomodoro } from '../contexts/PomodoroContext';
 import { useTheme } from '../ThemeContext';
 import { auth } from '../firebase/config';
-import { updateProfile, updatePassword, EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
+import { updateProfile } from 'firebase/auth';
 import {
-  HiUser,
-  HiLockClosed,
   HiMoon,
   HiSun,
   HiMail,
   HiCheckCircle,
   HiXCircle,
-  HiClock,
 } from 'react-icons/hi';
-import MfaPhoneSection from '../components/MfaPhoneSection';
+import ExecutionIntensitySelector from '../components/ExecutionIntensitySelector';
+import GlideSelect from '../components/GlideSelect';
+import { PwaInstallControls } from '../components/PwaInstallControls';
+import { NumericDraftInput } from '../components/NumericDraftInput';
 import {
   loadLocalePreferences,
   saveLocalePreferences,
   defaultLocalePreferences,
+  loadUiPreferences,
+  saveUiPreferences,
 } from '../services/userPreferences';
 import {
   loadSchedulingPreferences,
   saveSchedulingPreferences,
-  schedulingPreferencesToEngineSettings,
 } from '../services/schedulingPreferences';
-import ExecutionIntensitySelector from '../components/ExecutionIntensitySelector';
 import { playSound, SOUND_EVENTS } from '../services/soundEngine';
+import { parseIntegerDraft } from '../services/numericDraft';
+import './SettingsView.css';
 
 const SettingsView = () => {
   const { user, logout } = useAuth();
@@ -52,6 +53,7 @@ const SettingsView = () => {
   });
 
   const [localePrefs, setLocalePrefs] = useState(() => loadLocalePreferences());
+  const [uiPrefs, setUiPrefs] = useState(() => loadUiPreferences());
   const [schedulingPrefs, setSchedulingPrefs] = useState(() => loadSchedulingPreferences());
   const [savedSchedulingPrefs, setSavedSchedulingPrefs] = useState(() => loadSchedulingPreferences());
 
@@ -85,11 +87,6 @@ const SettingsView = () => {
   const [displayName, setDisplayName] = useState(user?.displayName || '');
   const [email, setEmail] = useState(user?.email || '');
 
-  // Password state
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-
   useEffect(() => {
     if (user) {
       setDisplayName(user.displayName || '');
@@ -120,41 +117,6 @@ const SettingsView = () => {
     }
   };
 
-  const handleUpdatePassword = async (e) => {
-    e.preventDefault();
-    if (!user || !user.email) return;
-
-    if (newPassword !== confirmPassword) {
-      showMessage('error', 'New passwords do not match');
-      return;
-    }
-
-    if (newPassword.length < 6) {
-      showMessage('error', 'Password must be at least 6 characters');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      // Re-authenticate user
-      const credential = EmailAuthProvider.credential(user.email, currentPassword);
-      await reauthenticateWithCredential(auth.currentUser, credential);
-      
-      // Update password
-      await updatePassword(auth.currentUser, newPassword);
-      
-      showMessage('success', 'Password updated successfully!');
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-    } catch (error) {
-      console.error('Error updating password:', error);
-      showMessage('error', error.message || 'Failed to update password');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleLogout = async () => {
     setLogoutBusy(true);
     try {
@@ -176,17 +138,25 @@ const SettingsView = () => {
   };
 
   const savePomodoroSettings = () => {
+    const focus = parseIntegerDraft(pomodoroSettings.focusDuration, { min: 5, max: 90 });
+    const shortBreak = parseIntegerDraft(pomodoroSettings.shortBreakDuration, { min: 1, max: 30 });
+    const longBreak = parseIntegerDraft(pomodoroSettings.longBreakDuration, { min: 5, max: 60 });
+    const interval = parseIntegerDraft(pomodoroSettings.longBreakInterval, { min: 2, max: 8 });
+    if (!focus.ok || !shortBreak.ok || !longBreak.ok || !interval.ok) {
+      showMessage('error', 'Enter valid Pomodoro durations before saving.');
+      return;
+    }
     setPomodoroSettingsState({
-      focusDuration: Number(pomodoroSettings.focusDuration || 25) * 60,
-      shortBreakDuration: Number(pomodoroSettings.shortBreakDuration || 5) * 60,
-      longBreakDuration: Number(pomodoroSettings.longBreakDuration || 15) * 60,
-      longBreakInterval: Number(pomodoroSettings.longBreakInterval || 4),
+      focusDuration: focus.value * 60,
+      shortBreakDuration: shortBreak.value * 60,
+      longBreakDuration: longBreak.value * 60,
+      longBreakInterval: interval.value,
       autoStartBreaks: Boolean(pomodoroSettings.autoStartBreaks),
       autoStartPomodoros: Boolean(pomodoroSettings.autoStartPomodoros),
       soundEnabled: Boolean(pomodoroSettings.soundEnabled),
       soundVolume: Number(pomodoroSettings.soundVolume ?? 0.4),
       soundTheme: pomodoroSettings.soundTheme || 'moderate',
-    }, { syncTimeRemaining: true });
+    });
     showMessage('success', 'Pomodoro settings saved');
   };
 
@@ -209,507 +179,147 @@ const SettingsView = () => {
     });
   };
 
-  const isPasswordUser = Boolean(user?.providerData?.some((p) => p.providerId === 'password'));
-
   return (
     <div className="settings-panel-content">
       {message.text && (
-        <motion.div
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -10 }}
-          style={{
-            padding: 'var(--spacing-3) var(--spacing-4)',
-            borderRadius: 'var(--radius-md)',
-            backgroundColor: message.type === 'success' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
-            border: `1px solid ${message.type === 'success' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
-            color: message.type === 'success' ? '#10b981' : '#ef4444',
-            fontSize: '14px',
-            marginBottom: 'var(--spacing-4)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 'var(--spacing-2)',
-          }}
-        >
+        <div className={`alert ${message.type === 'success' ? 'alert--success' : 'alert--error'}`} role="status">
           {message.type === 'success' ? (
-            <HiCheckCircle style={{ fontSize: '18px' }} />
+            <HiCheckCircle className="icon icon-md" />
           ) : (
-            <HiXCircle style={{ fontSize: '18px' }} />
+            <HiXCircle className="icon icon-md" />
           )}
           {message.text}
-        </motion.div>
+        </div>
       )}
 
       {activeTab === 'profile' && (
-            <motion.div
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.3 }}
-            >
-              <h2 style={{
-                fontSize: '20px',
-                fontWeight: 600,
-                color: 'var(--text-color-dark)',
-                margin: '0 0 var(--spacing-6) 0',
-              }}>
-                Profile Information
-              </h2>
+            <div>
+              <h2 className="settings-heading">Profile</h2>
               <form onSubmit={handleUpdateProfile}>
-                <div style={{ marginBottom: 'var(--spacing-4)' }}>
-                  <label style={{
-                    display: 'block',
-                    fontSize: '14px',
-                    fontWeight: 500,
-                    color: 'var(--text-color-dark)',
-                    marginBottom: 'var(--spacing-2)',
-                  }}>
-                    Display Name
+                <div className="settings-field">
+                  <label className="settings-label" htmlFor="settings-display-name">
+                    Display name
+                    <input
+                      id="settings-display-name"
+                      type="text"
+                      className="input"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                    />
                   </label>
-                  <input
-                    type="text"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: 'var(--spacing-3)',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--input-border)',
-                      backgroundColor: 'var(--input-bg)',
-                      color: 'var(--text-color)',
-                      fontSize: '14px',
-                      transition: 'all var(--transition-fast)',
-                    }}
-                    onFocus={(e) => {
-                      e.target.style.borderColor = 'var(--input-focus)';
-                      e.target.style.boxShadow = '0 0 0 1px var(--input-focus)';
-                    }}
-                    onBlur={(e) => {
-                      e.target.style.borderColor = 'var(--input-border)';
-                      e.target.style.boxShadow = 'none';
-                    }}
-                  />
                 </div>
-                <div style={{ marginBottom: 'var(--spacing-6)' }}>
-                  <label style={{
-                    display: 'block',
-                    fontSize: '14px',
-                    fontWeight: 500,
-                    color: 'var(--text-color-dark)',
-                    marginBottom: 'var(--spacing-2)',
-                  }}>
-                    Email
-                  </label>
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 'var(--spacing-2)',
-                    padding: 'var(--spacing-3)',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--input-border)',
-                    backgroundColor: 'var(--tertiary-bg)',
-                    color: 'var(--text-color-light)',
-                    fontSize: '14px',
-                  }}>
-                    <HiMail style={{ fontSize: '18px' }} />
+                <div className="settings-field">
+                  <span className="settings-label">Email</span>
+                  <div className="settings-readonly">
+                    <HiMail className="icon icon-md" />
                     {email}
                   </div>
-                  <p style={{
-                    fontSize: '12px',
-                    color: 'var(--text-color-light)',
-                    marginTop: 'var(--spacing-1)',
-                  }}>
-                    Email cannot be changed
-                  </p>
+                  <p className="settings-hint">Email is managed by your Google account.</p>
                 </div>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  style={{
-                    padding: 'var(--spacing-2) var(--spacing-4)',
-                    borderRadius: 'var(--radius-md)',
-                    border: 'none',
-                    backgroundColor: 'var(--primary-color)',
-                    color: 'white',
-                    fontSize: '14px',
-                    fontWeight: 500,
-                    cursor: loading ? 'not-allowed' : 'pointer',
-                    opacity: loading ? 0.6 : 1,
-                    transition: 'all var(--transition-fast)',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!loading) {
-                      e.currentTarget.style.backgroundColor = 'var(--primary-hover)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!loading) {
-                      e.currentTarget.style.backgroundColor = 'var(--primary-color)';
-                    }
-                  }}
-                >
-                  {loading ? 'Saving...' : 'Save Changes'}
+                <button type="submit" disabled={loading} className="btn btn-primary">
+                  {loading ? 'Saving…' : 'Save changes'}
                 </button>
               </form>
 
-              <div
-                style={{
-                  marginTop: 'var(--spacing-8)',
-                  paddingTop: 'var(--spacing-6)',
-                  borderTop: '1px solid var(--border-color)',
-                }}
-              >
-                <h3
-                  style={{
-                    fontSize: '16px',
-                    fontWeight: 600,
-                    color: 'var(--text-color-dark)',
-                    margin: '0 0 var(--spacing-2) 0',
-                  }}
-                >
-                  Sign out
-                </h3>
-                <p
-                  style={{
-                    fontSize: '14px',
-                    color: 'var(--text-color-light)',
-                    margin: '0 0 var(--spacing-4) 0',
-                  }}
-                >
-                  Ends your session on this device (Google or email & password).
+              <PwaInstallControls />
+
+              <div className="settings-divider">
+                <h3 className="settings-heading settings-heading--tight">Sign out</h3>
+                <p className="settings-copy">
+                  Ends your session on this device.
                 </p>
                 <button
                   type="button"
                   onClick={handleLogout}
                   disabled={logoutBusy}
-                  style={{
-                    padding: 'var(--spacing-2) var(--spacing-4)',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--border-color)',
-                    backgroundColor: 'transparent',
-                    color: 'var(--text-color-dark)',
-                    fontSize: '14px',
-                    fontWeight: 500,
-                    cursor: logoutBusy ? 'not-allowed' : 'pointer',
-                    opacity: logoutBusy ? 0.7 : 1,
-                  }}
+                  className="btn btn-secondary"
                 >
                   {logoutBusy ? 'Signing out…' : 'Log out'}
                 </button>
               </div>
-            </motion.div>
+            </div>
           )}
 
-          {/* Security Tab */}
           {activeTab === 'security' && (
-            <motion.div
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.3 }}
-            >
-              <h2 style={{
-                fontSize: '20px',
-                fontWeight: 600,
-                color: 'var(--text-color-dark)',
-                margin: '0 0 var(--spacing-6) 0',
-              }}>
-                Security
-              </h2>
-              <h3 style={{
-                fontSize: '16px',
-                fontWeight: 600,
-                color: 'var(--text-color-dark)',
-                margin: '0 0 var(--spacing-4) 0',
-              }}>
-                Change password
-              </h3>
-              {!isPasswordUser ? (
-                <p style={{ fontSize: '14px', color: 'var(--text-color-light)', margin: '0 0 var(--spacing-6) 0' }}>
-                  Password management applies to email & password sign-in. Google-only accounts use
-                  Google security settings.
-                </p>
-              ) : null}
-              {isPasswordUser ? (
-              <form onSubmit={handleUpdatePassword}>
-                <div style={{ marginBottom: 'var(--spacing-4)' }}>
-                  <label style={{
-                    display: 'block',
-                    fontSize: '14px',
-                    fontWeight: 500,
-                    color: 'var(--text-color-dark)',
-                    marginBottom: 'var(--spacing-2)',
-                  }}>
-                    Current Password
-                  </label>
-                  <input
-                    type="password"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: 'var(--spacing-3)',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--input-border)',
-                      backgroundColor: 'var(--input-bg)',
-                      color: 'var(--text-color)',
-                      fontSize: '14px',
-                      transition: 'all var(--transition-fast)',
-                    }}
-                    onFocus={(e) => {
-                      e.target.style.borderColor = 'var(--input-focus)';
-                      e.target.style.boxShadow = '0 0 0 1px var(--input-focus)';
-                    }}
-                    onBlur={(e) => {
-                      e.target.style.borderColor = 'var(--input-border)';
-                      e.target.style.boxShadow = 'none';
-                    }}
-                  />
-                </div>
-                <div style={{ marginBottom: 'var(--spacing-4)' }}>
-                  <label style={{
-                    display: 'block',
-                    fontSize: '14px',
-                    fontWeight: 500,
-                    color: 'var(--text-color-dark)',
-                    marginBottom: 'var(--spacing-2)',
-                  }}>
-                    New Password
-                  </label>
-                  <input
-                    type="password"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: 'var(--spacing-3)',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--input-border)',
-                      backgroundColor: 'var(--input-bg)',
-                      color: 'var(--text-color)',
-                      fontSize: '14px',
-                      transition: 'all var(--transition-fast)',
-                    }}
-                    onFocus={(e) => {
-                      e.target.style.borderColor = 'var(--input-focus)';
-                      e.target.style.boxShadow = '0 0 0 1px var(--input-focus)';
-                    }}
-                    onBlur={(e) => {
-                      e.target.style.borderColor = 'var(--input-border)';
-                      e.target.style.boxShadow = 'none';
-                    }}
-                  />
-                </div>
-                <div style={{ marginBottom: 'var(--spacing-6)' }}>
-                  <label style={{
-                    display: 'block',
-                    fontSize: '14px',
-                    fontWeight: 500,
-                    color: 'var(--text-color-dark)',
-                    marginBottom: 'var(--spacing-2)',
-                  }}>
-                    Confirm New Password
-                  </label>
-                  <input
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: 'var(--spacing-3)',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--input-border)',
-                      backgroundColor: 'var(--input-bg)',
-                      color: 'var(--text-color)',
-                      fontSize: '14px',
-                      transition: 'all var(--transition-fast)',
-                    }}
-                    onFocus={(e) => {
-                      e.target.style.borderColor = 'var(--input-focus)';
-                      e.target.style.boxShadow = '0 0 0 1px var(--input-focus)';
-                    }}
-                    onBlur={(e) => {
-                      e.target.style.borderColor = 'var(--input-border)';
-                      e.target.style.boxShadow = 'none';
-                    }}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  style={{
-                    padding: 'var(--spacing-2) var(--spacing-4)',
-                    borderRadius: 'var(--radius-md)',
-                    border: 'none',
-                    backgroundColor: 'var(--primary-color)',
-                    color: 'white',
-                    fontSize: '14px',
-                    fontWeight: 500,
-                    cursor: loading ? 'not-allowed' : 'pointer',
-                    opacity: loading ? 0.6 : 1,
-                    transition: 'all var(--transition-fast)',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!loading) {
-                      e.currentTarget.style.backgroundColor = 'var(--primary-hover)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!loading) {
-                      e.currentTarget.style.backgroundColor = 'var(--primary-color)';
-                    }
-                  }}
-                >
-                  {loading ? 'Updating...' : 'Update Password'}
-                </button>
-              </form>
-              ) : null}
-
-              <div
-                style={{
-                  marginTop: isPasswordUser ? 'var(--spacing-8)' : 0,
-                  paddingTop: isPasswordUser ? 'var(--spacing-6)' : 0,
-                  borderTop: isPasswordUser ? '1px solid var(--border-color)' : 'none',
-                }}
+            <div>
+              <h2 className="settings-heading">Security</h2>
+              <p className="settings-copy">
+                You sign in to ZenTime with Google. ZenTime does not create or store a ZenTime
+                password, and it cannot change your Google password.
+              </p>
+              <p className="settings-copy">
+                Password changes, account recovery, and two-step verification are managed in your
+                Google Account.
+              </p>
+              <a
+                href="https://myaccount.google.com/security"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary"
               >
-                <h3
-                  style={{
-                    fontSize: '16px',
-                    fontWeight: 600,
-                    color: 'var(--text-color-dark)',
-                    margin: '0 0 var(--spacing-2) 0',
-                  }}
-                >
-                  Two-step verification (SMS)
-                </h3>
-                <p
-                  style={{
-                    fontSize: '14px',
-                    color: 'var(--text-color-light)',
-                    margin: '0 0 var(--spacing-4) 0',
-                  }}
-                >
-                  Protect your email & password sign-in with a phone code. Not used for Google-only
-                  sign-in.
-                </p>
-                <MfaPhoneSection
-                  user={user}
-                  isPasswordUser={isPasswordUser}
-                  showMessage={showMessage}
-                />
-              </div>
-            </motion.div>
+                Manage Google Account
+              </a>
+            </div>
           )}
 
           {activeTab === 'pomodoro' && (
-            <motion.div
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.3 }}
-            >
-              <h2 style={{
-                fontSize: '20px',
-                fontWeight: 600,
-                color: 'var(--text-color-dark)',
-                margin: '0 0 var(--spacing-6) 0',
-              }}>
-                Pomodoro Preferences
-              </h2>
+            <div>
+              <h2 className="settings-heading">Pomodoro</h2>
 
-              <div style={{ display: 'grid', gap: 'var(--spacing-6)' }}>
-                <div style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 1fr',
-                  gap: 'var(--spacing-4)',
-                }}>
-                  <label style={{ display: 'block', color: 'var(--text-color-dark)' }}>
-                    <span style={{ display: 'block', marginBottom: '0.5rem', fontSize: '14px', fontWeight: 500 }}>Focus session (minutes)</span>
-                    <input
-                      type="number"
-                      min="5"
-                      max="90"
+              <div className="settings-stack">
+                <div className="settings-grid-2">
+                  <label className="settings-label">
+                    Focus session (minutes)
+                    <NumericDraftInput
+                      min={5}
+                      max={90}
+                      className="input"
+                      restoreOnEmpty={false}
                       value={pomodoroSettings.focusDuration}
-                      onChange={(e) => handlePomodoroSettingChange('focusDuration', Number(e.target.value))}
-                      style={{
-                        width: '100%',
-                        padding: 'var(--spacing-3)',
-                        borderRadius: 'var(--radius-md)',
-                        border: '1px solid var(--input-border)',
-                        backgroundColor: 'var(--input-bg)',
-                        color: 'var(--text-color)',
-                        fontSize: '14px',
-                      }}
+                      onDraftChange={(next) => handlePomodoroSettingChange('focusDuration', next)}
+                      onCommit={(value) => handlePomodoroSettingChange('focusDuration', value ?? '')}
                     />
                   </label>
-
-                  <label style={{ display: 'block', color: 'var(--text-color-dark)' }}>
-                    <span style={{ display: 'block', marginBottom: '0.5rem', fontSize: '14px', fontWeight: 500 }}>Short break (minutes)</span>
-                    <input
-                      type="number"
-                      min="1"
-                      max="30"
+                  <label className="settings-label">
+                    Short break (minutes)
+                    <NumericDraftInput
+                      min={1}
+                      max={30}
+                      className="input"
+                      restoreOnEmpty={false}
                       value={pomodoroSettings.shortBreakDuration}
-                      onChange={(e) => handlePomodoroSettingChange('shortBreakDuration', Number(e.target.value))}
-                      style={{
-                        width: '100%',
-                        padding: 'var(--spacing-3)',
-                        borderRadius: 'var(--radius-md)',
-                        border: '1px solid var(--input-border)',
-                        backgroundColor: 'var(--input-bg)',
-                        color: 'var(--text-color)',
-                        fontSize: '14px',
-                      }}
+                      onDraftChange={(next) => handlePomodoroSettingChange('shortBreakDuration', next)}
+                      onCommit={(value) => handlePomodoroSettingChange('shortBreakDuration', value ?? '')}
                     />
                   </label>
-
-                  <label style={{ display: 'block', color: 'var(--text-color-dark)' }}>
-                    <span style={{ display: 'block', marginBottom: '0.5rem', fontSize: '14px', fontWeight: 500 }}>Long break (minutes)</span>
-                    <input
-                      type="number"
-                      min="5"
-                      max="60"
+                  <label className="settings-label">
+                    Long break (minutes)
+                    <NumericDraftInput
+                      min={5}
+                      max={60}
+                      className="input"
+                      restoreOnEmpty={false}
                       value={pomodoroSettings.longBreakDuration}
-                      onChange={(e) => handlePomodoroSettingChange('longBreakDuration', Number(e.target.value))}
-                      style={{
-                        width: '100%',
-                        padding: 'var(--spacing-3)',
-                        borderRadius: 'var(--radius-md)',
-                        border: '1px solid var(--input-border)',
-                        backgroundColor: 'var(--input-bg)',
-                        color: 'var(--text-color)',
-                        fontSize: '14px',
-                      }}
+                      onDraftChange={(next) => handlePomodoroSettingChange('longBreakDuration', next)}
+                      onCommit={(value) => handlePomodoroSettingChange('longBreakDuration', value ?? '')}
                     />
                   </label>
-
-                  <label style={{ display: 'block', color: 'var(--text-color-dark)' }}>
-                    <span style={{ display: 'block', marginBottom: '0.5rem', fontSize: '14px', fontWeight: 500 }}>Long break interval</span>
-                    <input
-                      type="number"
-                      min="2"
-                      max="8"
+                  <label className="settings-label">
+                    Long break interval
+                    <NumericDraftInput
+                      min={2}
+                      max={8}
+                      className="input"
+                      restoreOnEmpty={false}
                       value={pomodoroSettings.longBreakInterval}
-                      onChange={(e) => handlePomodoroSettingChange('longBreakInterval', Number(e.target.value))}
-                      style={{
-                        width: '100%',
-                        padding: 'var(--spacing-3)',
-                        borderRadius: 'var(--radius-md)',
-                        border: '1px solid var(--input-border)',
-                        backgroundColor: 'var(--input-bg)',
-                        color: 'var(--text-color)',
-                        fontSize: '14px',
-                      }}
+                      onDraftChange={(next) => handlePomodoroSettingChange('longBreakInterval', next)}
+                      onCommit={(value) => handlePomodoroSettingChange('longBreakInterval', value ?? '')}
                     />
                   </label>
                 </div>
 
-                <div style={{
-                  display: 'grid',
-                  gap: 'var(--spacing-4)',
-                  padding: 'var(--spacing-4)',
-                  borderRadius: 'var(--radius-lg)',
-                  backgroundColor: 'var(--bg-color)',
-                  border: '1px solid var(--border-color)',
-                }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-3)', color: 'var(--text-color-dark)' }}>
+                <div className="settings-pref-list">
+                  <label className="settings-check">
                     <input
                       type="checkbox"
                       checked={pomodoroSettings.autoStartPomodoros}
@@ -717,7 +327,7 @@ const SettingsView = () => {
                     />
                     Auto-start focus sessions
                   </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-3)', color: 'var(--text-color-dark)' }}>
+                  <label className="settings-check">
                     <input
                       type="checkbox"
                       checked={pomodoroSettings.autoStartBreaks}
@@ -725,16 +335,19 @@ const SettingsView = () => {
                     />
                     Auto-start breaks
                   </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-3)', color: 'var(--text-color-dark)' }}>
+                  <label className="settings-check">
                     <input
                       type="checkbox"
                       checked={pomodoroSettings.soundEnabled}
                       onChange={(e) => handlePomodoroSettingChange('soundEnabled', e.target.checked)}
                     />
-                    Enable timer sound notifications
+                    Timer sounds
                   </label>
-                  <label style={{ display: 'grid', gap: '0.5rem', color: 'var(--text-color-dark)' }}>
-                    <span>Notification volume</span>
+                  <p className="settings-hint">
+                    Allow notifications when prompted on Start so the chime still reaches you if you leave the app.
+                  </p>
+                  <label className="settings-label">
+                    Notification volume
                     <input
                       type="range"
                       min="0"
@@ -742,127 +355,106 @@ const SettingsView = () => {
                       step="0.05"
                       value={pomodoroSettings.soundVolume}
                       onChange={(e) => handlePomodoroSettingChange('soundVolume', Number(e.target.value))}
-                      style={{ width: '100%' }}
                     />
-                    <div style={{ fontSize: '13px', color: 'var(--text-color-light)' }}>{Math.round((pomodoroSettings.soundVolume ?? 0.4) * 100)}%</div>
+                    <span className="settings-hint">{Math.round((pomodoroSettings.soundVolume ?? 0.4) * 100)}%</span>
                   </label>
-                  <label style={{ display: 'grid', gap: '0.5rem', color: 'var(--text-color-dark)' }}>
-                    <span>Sound intensity</span>
-                    <select
+                  <label className="settings-label">
+                    Sound intensity
+                    <GlideSelect
+                      fullWidth
+                      ariaLabel="Sound intensity"
                       value={pomodoroSettings.soundTheme}
-                      onChange={(e) => handlePomodoroSettingChange('soundTheme', e.target.value)}
-                      style={{
-                        padding: 'var(--spacing-2) var(--spacing-3)',
-                        borderRadius: 'var(--radius-md)',
-                        border: '1px solid var(--input-border)',
-                        backgroundColor: 'var(--input-bg)',
-                        color: 'var(--text-color)',
-                      }}
-                    >
-                      <option value="mild">Mild</option>
-                      <option value="moderate">Moderate</option>
-                      <option value="loud">Loud</option>
-                    </select>
+                      options={[
+                        { value: 'mild', label: 'Mild' },
+                        { value: 'moderate', label: 'Moderate' },
+                        { value: 'loud', label: 'Loud' },
+                      ]}
+                      onChange={(next) => handlePomodoroSettingChange('soundTheme', next)}
+                      rememberPosition
+                    />
                   </label>
-                  <button type="button" className="zen-btn zen-btn--ghost zen-btn--sm" onClick={previewSound}>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={previewSound}>
                     Preview sound
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={savePomodoroSettings}
-                  style={{
-                    width: 'fit-content',
-                    padding: 'var(--spacing-3) var(--spacing-5)',
-                    borderRadius: 'var(--radius-md)',
-                    border: 'none',
-                    backgroundColor: 'var(--primary-color)',
-                    color: 'white',
-                    fontSize: '14px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  Save Pomodoro settings
-                </button>
+                <div className="settings-actions">
+                  <button type="button" onClick={savePomodoroSettings} className="btn btn-primary">
+                    Save Pomodoro settings
+                  </button>
+                </div>
               </div>
-            </motion.div>
+            </div>
           )}
 
           {activeTab === 'datetime' && (
-            <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }}>
-              <h2 style={{ fontSize: '20px', fontWeight: 600, color: 'var(--text-color-dark)', margin: '0 0 var(--spacing-4) 0' }}>
-                Date & time
-              </h2>
-              <div style={{ display: 'grid', gap: 'var(--spacing-4)', maxWidth: 480 }}>
-                <label style={{ display: 'grid', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
+            <div>
+              <h2 className="settings-heading">Date & time</h2>
+              <div className="settings-stack">
+                <label className="settings-label">
                   Timezone
                   <input
-                    className="zen-input"
+                    className="input"
                     value={localePrefs.timezone}
                     onChange={(e) => setLocalePrefs((p) => ({ ...p, timezone: e.target.value }))}
                     placeholder={defaultLocalePreferences.timezone}
                   />
                 </label>
-                <label style={{ display: 'grid', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
+                <label className="settings-label">
                   Time format
-                  <select
-                    className="zen-input"
+                  <GlideSelect
+                    fullWidth
+                    ariaLabel="Time format"
                     value={localePrefs.timeFormat}
-                    onChange={(e) => setLocalePrefs((p) => ({ ...p, timeFormat: e.target.value }))}
-                  >
-                    <option value="12h">12-hour</option>
-                    <option value="24h">24-hour</option>
-                  </select>
+                    options={[
+                      { value: '12h', label: '12-hour' },
+                      { value: '24h', label: '24-hour' },
+                    ]}
+                    onChange={(next) => setLocalePrefs((p) => ({ ...p, timeFormat: next }))}
+                    rememberPosition
+                  />
                 </label>
-                <label style={{ display: 'grid', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
+                <label className="settings-label">
                   Date format
-                  <select
-                    className="zen-input"
+                  <GlideSelect
+                    fullWidth
+                    ariaLabel="Date format"
                     value={localePrefs.dateFormat}
-                    onChange={(e) => setLocalePrefs((p) => ({ ...p, dateFormat: e.target.value }))}
-                  >
-                    <option value="MMM d, yyyy">Jan 5, 2026</option>
-                    <option value="dd/MM/yyyy">05/01/2026</option>
-                    <option value="yyyy-MM-dd">2026-01-05</option>
-                  </select>
+                    options={[
+                      { value: 'MMM d, yyyy', label: 'Jan 5, 2026' },
+                      { value: 'dd/MM/yyyy', label: '05/01/2026' },
+                      { value: 'yyyy-MM-dd', label: '2026-01-05' },
+                    ]}
+                    onChange={(next) => setLocalePrefs((p) => ({ ...p, dateFormat: next }))}
+                    rememberPosition
+                  />
                 </label>
-                <label style={{ display: 'grid', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
+                <label className="settings-label">
                   Locale
                   <input
-                    className="zen-input"
+                    className="input"
                     value={localePrefs.locale}
                     onChange={(e) => setLocalePrefs((p) => ({ ...p, locale: e.target.value }))}
                     placeholder="en-US"
                   />
                 </label>
-                <button type="button" className="zen-btn zen-btn--primary" onClick={saveLocaleSettings} style={{ width: 'fit-content' }}>
-                  Save preferences
-                </button>
+                <div className="settings-actions">
+                  <button type="button" className="btn btn-primary" onClick={saveLocaleSettings}>
+                    Save preferences
+                  </button>
+                </div>
               </div>
-            </motion.div>
+            </div>
           )}
 
           {activeTab === 'scheduling' && (
-            <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }}>
-              <div style={{ display: 'grid', gap: 'var(--spacing-6)', maxWidth: 520 }}>
-                <section style={{ display: 'grid', gap: 'var(--spacing-3)' }}>
+            <div className="settings-stack">
+                <section className="settings-stack">
                   <div>
-                    <h2 style={{
-                      fontSize: '20px',
-                      fontWeight: 600,
-                      color: 'var(--text-color-dark)',
-                      margin: '0 0 var(--spacing-2) 0',
-                    }}>
+                    <h2 className="settings-heading settings-heading--tight">
                       Execution intensity
                     </h2>
-                    <p style={{
-                      fontSize: 13,
-                      color: 'var(--text-color-light)',
-                      margin: 0,
-                      lineHeight: 1.5,
-                    }}>
+                    <p className="settings-copy">
                       Controls how aggressively ZenTime plans your available time.
                     </p>
                   </div>
@@ -874,65 +466,53 @@ const SettingsView = () => {
                   />
                 </section>
 
-                <section style={{
-                  display: 'grid',
-                  gap: 'var(--spacing-4)',
-                  paddingTop: 'var(--spacing-2)',
-                  borderTop: '1px solid var(--border-color)',
-                }}>
+                <section className="settings-divider settings-stack">
                   <div>
-                    <h2 style={{
-                      fontSize: '20px',
-                      fontWeight: 600,
-                      color: 'var(--text-color-dark)',
-                      margin: '0 0 var(--spacing-2) 0',
-                    }}>
+                    <h2 className="settings-heading settings-heading--tight">
                       Execution window
                     </h2>
-                    <p style={{
-                      fontSize: 13,
-                      color: 'var(--text-color-light)',
-                      margin: 0,
-                      lineHeight: 1.5,
-                    }}>
+                    <p className="settings-copy">
                       Derived from your Sleep commitment. Morning and wind-down buffers protect time before and after your usable execution hours.
                     </p>
                   </div>
-              <label style={{ display: 'grid', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
-                Morning Activation Buffer
-                  <select
-                    className="zen-input"
+              <label className="settings-label">
+                Morning activation buffer
+                  <GlideSelect
+                    fullWidth
+                    ariaLabel="Morning activation buffer"
                     value={schedulingPrefs.morningBufferMinutes}
-                    onChange={(e) => setSchedulingPrefs((p) => ({
+                    options={[
+                      { value: 0, label: 'None' },
+                      { value: 15, label: '15 minutes' },
+                      { value: 30, label: '30 minutes' },
+                      { value: 45, label: '45 minutes (default)' },
+                      { value: 60, label: '60 minutes' },
+                    ]}
+                    onChange={(next) => setSchedulingPrefs((p) => ({
                       ...p,
-                      morningBufferMinutes: Number(e.target.value),
+                      morningBufferMinutes: Number(next),
                     }))}
-                  >
-                    <option value={0}>None</option>
-                    <option value={15}>15 minutes</option>
-                    <option value={30}>30 minutes</option>
-                    <option value={45}>45 minutes (default)</option>
-                    <option value={60}>60 minutes</option>
-                  </select>
+                    rememberPosition
+                  />
                 </label>
-                <p style={{ fontSize: 13, color: 'var(--text-color-light)', margin: 0, maxWidth: 480 }}>
+                <p className="settings-copy">
                   Protected time after wake for breakfast, hygiene, and planning. Focus work begins when this buffer ends.
                 </p>
-                <label style={{ display: 'grid', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
+                <label className="settings-label">
                   Wind-down buffer (minutes before sleep)
-                  <input
-                    className="zen-input"
-                    type="number"
+                  <NumericDraftInput
+                    className="input"
                     min={0}
                     max={180}
+                    restoreOnEmpty
                     value={schedulingPrefs.windDownMinutes}
-                    onChange={(e) => setSchedulingPrefs((p) => ({
+                    onCommit={(value) => setSchedulingPrefs((p) => ({
                       ...p,
-                      windDownMinutes: Number(e.target.value),
+                      windDownMinutes: value ?? p.windDownMinutes,
                     }))}
                   />
                 </label>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
+                <label className="settings-check">
                   <input
                     type="checkbox"
                     checked={schedulingPrefs.enableWindDown}
@@ -943,7 +523,7 @@ const SettingsView = () => {
                   />
                   Protect wind-down period before sleep
                 </label>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: 14, color: 'var(--text-color-dark)' }}>
+                <label className="settings-check">
                   <input
                     type="checkbox"
                     checked={schedulingPrefs.showFullDay}
@@ -952,108 +532,72 @@ const SettingsView = () => {
                       showFullDay: e.target.checked,
                     }))}
                   />
-                  Show full day on timetable (24h-style range)
+                  Show full day on timetable
                 </label>
-                <button
-                  type="button"
-                  className="zen-btn zen-btn--primary"
-                  onClick={saveSchedulingSettings}
-                  disabled={!schedulingDirty}
-                  style={{
-                    width: 'fit-content',
-                    opacity: schedulingDirty ? 1 : 0.55,
-                  }}
-                >
-                  {schedulingDirty ? 'Save scheduling preferences' : 'Scheduling preferences saved'}
-                </button>
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={saveSchedulingSettings}
+                    disabled={!schedulingDirty}
+                  >
+                    {schedulingDirty ? 'Save scheduling preferences' : 'Scheduling preferences saved'}
+                  </button>
+                </div>
                 </section>
-              </div>
-            </motion.div>
+            </div>
           )}
 
-          {/* Appearance Tab */}
           {activeTab === 'appearance' && (
-            <motion.div
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.3 }}
-            >
-              <h2 style={{
-                fontSize: '20px',
-                fontWeight: 600,
-                color: 'var(--text-color-dark)',
-                margin: '0 0 var(--spacing-6) 0',
-              }}>
-                Appearance
-              </h2>
-              <div style={{
-                padding: 'var(--spacing-6)',
-                borderRadius: 'var(--radius-lg)',
-                backgroundColor: 'var(--bg-color)',
-                border: '1px solid var(--border-color)',
-              }}>
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}>
-                  <div>
-                    <h3 style={{
-                      fontSize: '16px',
-                      fontWeight: 600,
-                      color: 'var(--text-color-dark)',
-                      margin: '0 0 var(--spacing-1) 0',
-                    }}>
-                      Theme
-                    </h3>
-                    <p style={{
-                      fontSize: '14px',
-                      color: 'var(--text-color-light)',
-                      margin: 0,
-                    }}>
-                      {isDarkMode ? 'Dark mode' : 'Light mode'} is currently active
+            <div>
+              <h2 className="settings-heading">Appearance</h2>
+              <div className="settings-row">
+                  <div className="settings-row__copy">
+                    <h3>Theme</h3>
+                    <p>
+                      {isDarkMode ? 'Dark mode' : 'Light mode'}
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={toggleDarkMode}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 'var(--spacing-2)',
-                      padding: 'var(--spacing-2) var(--spacing-4)',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--border-color)',
-                      backgroundColor: 'var(--secondary-bg)',
-                      color: 'var(--text-color)',
-                      fontSize: '14px',
-                      fontWeight: 500,
-                      cursor: 'pointer',
-                      transition: 'all var(--transition-fast)',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.backgroundColor = 'var(--hover-bg)';
-                      e.currentTarget.style.borderColor = 'var(--border-hover)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.backgroundColor = 'var(--secondary-bg)';
-                      e.currentTarget.style.borderColor = 'var(--border-color)';
-                    }}
+                    className="btn btn-secondary"
                   >
                     {isDarkMode ? (
                       <>
-                        <HiSun style={{ fontSize: '18px' }} />
-                        Switch to Light
+                        <HiSun className="icon icon-sm" />
+                        Light
                       </>
                     ) : (
                       <>
-                        <HiMoon style={{ fontSize: '18px' }} />
-                        Switch to Dark
+                        <HiMoon className="icon icon-sm" />
+                        Dark
                       </>
                     )}
                   </button>
-                </div>
               </div>
-            </motion.div>
+              <div className="settings-divider settings-row">
+                  <div className="settings-row__copy">
+                    <h3>Checklist completion sound</h3>
+                    <p>
+                      Play a short confirmation when you check a checklist item.
+                    </p>
+                  </div>
+                  <label className="settings-check">
+                    <input
+                      type="checkbox"
+                      aria-label="Play checklist completion sounds"
+                      checked={uiPrefs.checklistSounds !== false}
+                      onChange={(e) => {
+                        const next = { ...uiPrefs, checklistSounds: e.target.checked };
+                        setUiPrefs(next);
+                        saveUiPreferences(next);
+                      }}
+                    />
+                    Enabled
+                  </label>
+              </div>
+            </div>
           )}
     </div>
   );

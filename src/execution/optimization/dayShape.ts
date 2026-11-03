@@ -106,6 +106,9 @@ export interface DayShape {
   /** Some task booked elsewhere would fit in this day's largest gap. */
   couldFitMoreWork: boolean;
 
+  /** This day's own first session is movable and fits in leading idle time. */
+  firstSessionCouldStartEarlier: boolean;
+
   themes: string[];
   projectIds: string[];
   projectCount: number;

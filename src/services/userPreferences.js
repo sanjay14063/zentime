@@ -1,3 +1,5 @@
+import { currentAuthUid, readUserScopedItem, writeUserScopedItem } from './authSession';
+
 const STORAGE_KEY = 'zentime_user_preferences';
 
 export const defaultLocalePreferences = {
@@ -8,9 +10,11 @@ export const defaultLocalePreferences = {
 };
 
 export const loadLocalePreferences = () => {
-  if (typeof window === 'undefined') return { ...defaultLocalePreferences };
+  if (typeof window === 'undefined' || !currentAuthUid()) {
+    return { ...defaultLocalePreferences };
+  }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readUserScopedItem(STORAGE_KEY);
     if (!raw) return { ...defaultLocalePreferences };
     const parsed = JSON.parse(raw);
     return { ...defaultLocalePreferences, ...parsed.locale };
@@ -20,12 +24,47 @@ export const loadLocalePreferences = () => {
 };
 
 export const saveLocalePreferences = (localePrefs) => {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !currentAuthUid()) return;
   try {
-    const existing = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '{}');
-    window.localStorage.setItem(
+    const raw = readUserScopedItem(STORAGE_KEY);
+    const existing = raw ? JSON.parse(raw) : {};
+    writeUserScopedItem(
       STORAGE_KEY,
-      JSON.stringify({ ...existing, locale: localePrefs })
+      JSON.stringify({ ...existing, locale: localePrefs }),
+    );
+  } catch {
+    // ignore
+  }
+};
+
+export const defaultUiPreferences = {
+  checklistSounds: true,
+  tasksNavWidth: 168,
+  tasksEditorWidth: 360,
+};
+
+export const loadUiPreferences = () => {
+  if (typeof window === 'undefined' || !currentAuthUid()) {
+    return { ...defaultUiPreferences };
+  }
+  try {
+    const raw = readUserScopedItem(STORAGE_KEY);
+    if (!raw) return { ...defaultUiPreferences };
+    const parsed = JSON.parse(raw);
+    return { ...defaultUiPreferences, ...parsed.ui };
+  } catch {
+    return { ...defaultUiPreferences };
+  }
+};
+
+export const saveUiPreferences = (uiPrefs) => {
+  if (typeof window === 'undefined' || !currentAuthUid()) return;
+  try {
+    const raw = readUserScopedItem(STORAGE_KEY);
+    const existing = raw ? JSON.parse(raw) : {};
+    writeUserScopedItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...existing, ui: { ...defaultUiPreferences, ...uiPrefs } }),
     );
   } catch {
     // ignore

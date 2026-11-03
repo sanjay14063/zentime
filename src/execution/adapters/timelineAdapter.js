@@ -2,8 +2,10 @@ import { ExecutionBlockType } from '../models/ExecutionBlock.ts';
 import { normalizeTimetableBlock } from '../../services/normalization.js';
 import { getDayScheduleFromWeekly, getWeekBlocksFromPlan } from '../../services/weeklyPlanUtils.js';
 import { clippedMinutes, horizonDateKeys } from '../scheduling/utils.js';
+import { getLocalDateAndTime } from '../input/normalizers/helpers.js';
 import { getDailyCapacityMinutes } from '../scheduling/heuristics.js';
 import { getTaskExplanation, formatSchedulingWhy } from '../explain/buildScheduleExplainability.js';
+import { formatDurationPhrase, isCalendarCommitment, isMicrosoftCalendarSource, isUserFacingConstraintWarning, uniqueScheduleWarnings } from '../scheduling/conflictPolicy.js';
 import {
   deriveExecutionBlockAwareness,
   getNextTaskBlockFromTimeline as getNextTaskBlock,
@@ -23,21 +25,41 @@ function dayOfWeekFromDateKey(dateKey) {
   return new Date(y, m - 1, d).getDay();
 }
 
+function uiWeekDateKeys(legacyInput = {}) {
+  if (!legacyInput.weekStart) return null;
+  const timezone = String(
+    legacyInput.timezone
+    ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+    ?? 'UTC'
+  );
+  const weekStartDate = legacyInput.weekStart instanceof Date
+    ? legacyInput.weekStart
+    : new Date(String(legacyInput.weekStart));
+  if (Number.isNaN(weekStartDate.getTime())) return null;
+  const weekStartKey = getLocalDateAndTime(weekStartDate, timezone).dateKey;
+  return horizonDateKeys(weekStartKey, 7);
+}
+
 /**
  * @param {import('../models/ExecutionBlock.ts').ExecutionBlock} block
  * @param {Map<string, import('../models/ExecutionTask.ts').ExecutionTask>} taskById
  * @param {import('../models/ScheduleExplainability.ts').ScheduleExplainability} [explainability]
+ * @param {Map<string, { color?: string|null }>} [projectsById]
  */
-function taskBlockToLegacy(block, taskById, explainability) {
+function taskBlockToLegacy(block, taskById, explainability, projectsById) {
   const task = block.taskId ? taskById.get(block.taskId) : null;
   const dateKey = block.dateKey;
   const explanation = explainability
     ? getTaskExplanation(explainability, block.taskId, block.id)
     : undefined;
+  const projectId = task?.projectId ?? null;
+  const project = projectId && projectsById ? projectsById.get(projectId) : null;
 
   return normalizeTimetableBlock({
     id: block.id,
     taskId: block.taskId,
+    projectId,
+    projectColor: project?.color ?? null,
     name: block.title || task?.title || 'Task',
     startMinutes: block.startMinutes,
     endMinutes: block.endMinutes,
@@ -66,8 +88,15 @@ function taskBlockToLegacy(block, taskById, explainability) {
  */
 function commitmentBlockToLegacy(block) {
   const dateKey = block.dateKey;
-  const sourceType = block.source?.includes('google') ? 'calendar' : 'commitment';
-  const title = block.title || 'Commitment';
+  const isCalendar = isCalendarCommitment(block)
+    || String(block.source ?? '').includes('google')
+    || String(block.source ?? '').includes('microsoft');
+  const sourceType = isMicrosoftCalendarSource(block.sourceType) || String(block.source ?? '').includes('microsoft')
+    ? 'microsoft_calendar'
+    : isCalendar
+      ? 'google_calendar'
+      : 'commitment';
+  const title = block.title || (isCalendar ? 'Calendar event' : 'Commitment');
 
   return normalizeTimetableBlock({
     id: block.id,
@@ -84,6 +113,16 @@ function commitmentBlockToLegacy(block) {
     dateKey,
     day: dayOfWeekFromDateKey(dateKey),
     category: block.category ?? null,
+    calendarId: block.calendarId ?? null,
+    googleEventId: block.googleEventId ?? null,
+    microsoftEventId: block.microsoftEventId ?? null,
+    htmlLink: block.htmlLink ?? null,
+    syncedAt: block.syncedAt ?? null,
+    timeProposal: block.timeProposal ?? null,
+    previousStartMinutes: block.previousStartMinutes,
+    previousEndMinutes: block.previousEndMinutes,
+    previousDateKey: block.previousDateKey,
+    rescheduleReason: block.rescheduleReason ?? null,
     overnightGroupId: block.overnightGroupId ?? null,
     continuesNextDay: Boolean(block.continuesNextDay),
     continuedFromPreviousDay: Boolean(block.continuedFromPreviousDay),
@@ -96,6 +135,7 @@ const RECOVERY_TITLES = {
   medium: 'Recovery break',
   long: 'Longer recovery',
   lunch: 'Lunch',
+  free: 'Recovery / Free time',
 };
 
 /**
@@ -121,7 +161,7 @@ function recoveryBlockToLegacy(block) {
     priority: 0,
     difficulty: 'low',
     type: 'recovery',
-    sourceType: kind === 'lunch' ? 'lunch' : 'recovery',
+    sourceType: kind === 'lunch' ? 'lunch' : kind === 'free' ? 'free' : 'recovery',
     layer: 'recovery',
     recoveryKind: kind,
     afterSessionId: block.afterSessionId ?? null,
@@ -147,7 +187,10 @@ export function toLegacyWeeklyPlan(scheduleResult, legacyInput = {}) {
     explainability,
   } = scheduleResult;
   const taskById = new Map(context.tasks.map((t) => [t.id, t]));
-  const dateKeys = horizonDateKeys(context.planFromDate, timeline.horizonDays);
+  const projectsById = new Map((context.projects ?? []).map((p) => [p.id, p]));
+  const scheduleDateKeys = horizonDateKeys(context.planFromDate, timeline.horizonDays);
+  const displayDateKeys = uiWeekDateKeys(legacyInput) ?? scheduleDateKeys;
+  const displayDateKeySet = new Set(displayDateKeys);
 
   /** @type {Record<string, unknown>} */
   const days = {};
@@ -160,14 +203,14 @@ export function toLegacyWeeklyPlan(scheduleResult, legacyInput = {}) {
 
   let weeklyScheduledMinutes = 0;
 
-  for (const dateKey of dateKeys) {
+  for (const dateKey of scheduleDateKeys) {
     const dayBlocks = timeline.blocks.filter((b) => b.dateKey === dateKey);
     const fixedBlocks = dayBlocks
       .filter((b) => b.type === ExecutionBlockType.COMMITMENT)
       .map(commitmentBlockToLegacy);
     const generatedBlocks = dayBlocks
       .filter((b) => b.type === ExecutionBlockType.TASK)
-      .map((b) => taskBlockToLegacy(b, taskById, scheduleResult.explainability));
+      .map((b) => taskBlockToLegacy(b, taskById, scheduleResult.explainability, projectsById));
     const recoveryBlocks = dayBlocks
       .filter((b) => b.type === ExecutionBlockType.BREAK || b.type === ExecutionBlockType.BUFFER)
       .map(recoveryBlockToLegacy);
@@ -180,7 +223,9 @@ export function toLegacyWeeklyPlan(scheduleResult, legacyInput = {}) {
       (sum, b) => sum + (b.endMinutes - b.startMinutes),
       0
     );
-    weeklyScheduledMinutes += focusMinutes;
+    if (displayDateKeySet.has(dateKey)) {
+      weeklyScheduledMinutes += focusMinutes;
+    }
 
     // Overnight commitments can sit partly or wholly outside working hours, so
     // only the overlapping portion consumes the day's available time.
@@ -218,8 +263,10 @@ export function toLegacyWeeklyPlan(scheduleResult, legacyInput = {}) {
       },
     };
 
-    allFixed.push(...fixedBlocks);
-    allGenerated.push(...generatedBlocks);
+    if (displayDateKeySet.has(dateKey)) {
+      allFixed.push(...fixedBlocks);
+      allGenerated.push(...generatedBlocks);
+    }
   }
 
   const blockedTasks = context.tasks
@@ -290,26 +337,55 @@ export function toLegacyWeeklyPlan(scheduleResult, legacyInput = {}) {
   const needsDurationTasks = [];
   const todayKey = context.currentDate;
   const todayBlocks = days[todayKey]?.generatedBlocks?.length ?? 0;
-  const weeklyTargetMinutes = dateKeys.reduce(
+  const weeklyTargetMinutes = displayDateKeys.reduce(
     (sum, key) => sum + (days[key]?.diagnostics?.focusCapacity ?? 0),
     0
   );
 
   /** @type {Array<{ type: string, message: string, severity: string }>} */
   const warnings = [];
+  const constraintConflicts = scheduleResult.constraintConflicts ?? [];
+  for (const conflict of constraintConflicts) {
+    if (!isUserFacingConstraintWarning(conflict)) continue;
+    warnings.push({
+      id: conflict.id,
+      type: conflict.type?.startsWith('calendar') || conflict.type === 'constraint'
+        ? 'constraint'
+        : conflict.type === 'commitment-moved' || conflict.type === 'commitment'
+          ? 'constraint'
+          : conflict.type || 'constraint',
+      message: conflict.message,
+      severity: conflict.severity ?? 'medium',
+      code: conflict.code,
+      requiresUserDecision: Boolean(conflict.requiresUserDecision),
+    });
+  }
   if (backlogTasks.length > 0) {
+    const unscheduledMinutes = backlogTasks.reduce((sum, row) => {
+      const task = taskById.get(row.taskId);
+      return sum + Number(task?.estimatedMinutes ?? 0);
+    }, 0);
+    const todayCapacity = Number(days[todayKey]?.diagnostics?.focusCapacity ?? 0);
+    const todayScheduled = Number(days[todayKey]?.diagnostics?.focusMinutes ?? 0);
+    if (unscheduledMinutes > 0 && todayCapacity >= 0) {
+      warnings.push({
+        type: 'capacity',
+        message: `You have ${formatDurationPhrase(todayScheduled + unscheduledMinutes)} of tasks but only ${formatDurationPhrase(todayCapacity)} of available time today. ${formatDurationPhrase(unscheduledMinutes)} of work could not be scheduled.`,
+        severity: 'medium',
+      });
+    }
     warnings.push({
       type: 'backlog',
-      message: `${backlogTasks.length} task${backlogTasks.length === 1 ? '' : 's'} could not be scheduled this week.`,
+      message: `${backlogTasks.length} task${backlogTasks.length === 1 ? '' : 's'} could not be scheduled in the current plan.`,
       severity: 'low',
     });
   }
 
   return {
-    weekStart: dateKeys[0],
-    weekEnd: dateKeys[dateKeys.length - 1],
+    weekStart: displayDateKeys[0],
+    weekEnd: displayDateKeys[displayDateKeys.length - 1],
     days,
-    dateKeys,
+    dateKeys: displayDateKeys,
     fixedBlocks: allFixed,
     generatedBlocks: allGenerated,
     unscheduledTasks: legacyUnscheduled,
@@ -333,7 +409,7 @@ export function toLegacyWeeklyPlan(scheduleResult, legacyInput = {}) {
       weeklyScheduledHours: Math.round(weeklyScheduledMinutes / 60),
       qualityScore: allocatedTaskIds.size > 0 ? 75 : 50,
     },
-    warnings,
+    warnings: uniqueScheduleWarnings(warnings),
     diagnostics: {
       taskCount: context.tasks.length,
       blockedTaskCount: blockedTasks.length,
@@ -342,7 +418,7 @@ export function toLegacyWeeklyPlan(scheduleResult, legacyInput = {}) {
       qualityScore: allocatedTaskIds.size > 0 ? 75 : 50,
       blockedTasks,
       unscheduledTasks: legacyUnscheduled,
-      distribution: dateKeys.map((k) => ({
+      distribution: displayDateKeys.map((k) => ({
         date: k,
         blocks: days[k]?.generatedBlocks?.length ?? 0,
         minutes: days[k]?.diagnostics?.focusMinutes ?? 0,

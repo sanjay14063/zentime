@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { motion } from 'framer-motion';
 import { db, auth } from '../firebase/config';
 import { collection, query, where, onSnapshot, addDoc } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -16,6 +15,7 @@ import {
   resolveWeeklyReviewPeriod,
   selectCurrentWeekReview,
 } from '../services/weeklyReview.js';
+import ScrollReveal from '../components/ScrollReveal';
 import './WeeklyReviewView.css';
 
 const WeeklyReviewView = () => {
@@ -245,13 +245,8 @@ const WeeklyReviewView = () => {
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.3 }}
-      className="weekly-review-page page-shell"
-    >
-      <header className="weekly-review-header">
+    <div className="weekly-review-page page-shell">
+      <header className="weekly-review-header page-header--sticky">
         <span className="weekly-review-header__eyebrow">Reflection</span>
         <h1 className="page-header__title">Weekly Review</h1>
         <p className="page-header__subtitle">
@@ -277,7 +272,7 @@ const WeeklyReviewView = () => {
         </div>
       )}
 
-      <section className="weekly-review-adjustment">
+      <ScrollReveal as="section" className="weekly-review-adjustment" intensity="soft">
         <h2 className="type-card-title">Weekly auto review</h2>
         <p className="type-body-sm">
           Completion rate {formatCompletionRateLabel(metrics)} · Momentum {metrics.momentumScore}/100 · Trend {metrics.trend}
@@ -289,9 +284,9 @@ const WeeklyReviewView = () => {
             : ''}
           {' · '}Next-week workload factor {metrics.workloadFactor} · focus blocks/day {metrics.recommendedDailyFocusBlocks}
         </p>
-      </section>
+      </ScrollReveal>
 
-      <section className="weekly-review-section">
+      <ScrollReveal as="section" className="weekly-review-section weekly-review-section--insights" intensity="standard">
         <h2 className="type-section-title">Key insights</h2>
 
         {insights.length === 0 ? (
@@ -302,26 +297,23 @@ const WeeklyReviewView = () => {
           </div>
         ) : (
           <div className="weekly-review-insights">
-            {insights.map((insight, index) => {
+            {insights.map((insight) => {
               const Icon = insight.icon;
               return (
-                <motion.div
+                <div
                   key={insight.text}
-                  initial={{ opacity: 0, x: -12 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: index * 0.06 }}
                   className={`weekly-review-insight weekly-review-insight--${insight.type}`}
                 >
                   {Icon && <Icon className="weekly-review-insight__icon" aria-hidden="true" />}
                   <p className="type-body-sm weekly-review-insight__text">{insight.text}</p>
-                </motion.div>
+                </div>
               );
             })}
           </div>
         )}
-      </section>
+      </ScrollReveal>
 
-      <section className="weekly-review-section">
+      <ScrollReveal as="section" className="weekly-review-section weekly-review-section--focus" intensity="soft">
         <h2 className="type-section-title">Strategic focus</h2>
 
         {submitted ? (
@@ -355,8 +347,8 @@ const WeeklyReviewView = () => {
             </button>
           </div>
         )}
-      </section>
-    </motion.div>
+      </ScrollReveal>
+    </div>
   );
 };
 

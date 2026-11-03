@@ -20,6 +20,11 @@ import {
   isRecoveryBlock,
   validateBlockTimes,
 } from '../services/calendarBlockLayout';
+import {
+  getProjectAccentStyle,
+  getProjectBlockStyle,
+  resolveBlockProjectColor,
+} from '../services/projectColor';
 import './CalendarGrid.css';
 
 const DEFAULT_TIME_START = 360;
@@ -145,6 +150,8 @@ const CalendarGrid = ({
   onBlockResize,
   showFullDay = true,
   executionWindowsByDay = null,
+  projects = null,
+  tasksById = null,
 }) => {
   const [dragging, setDragging] = useState(null);
   const [resizing, setResizing] = useState(null);
@@ -283,8 +290,11 @@ const CalendarGrid = ({
     [TIME_START, minuteHeightPx]
   );
 
-  const getMinutesFromY = useCallback((y) => {
-    const minutes = Math.round((y - HEADER_HEIGHT) / minuteHeightPx + TIME_START);
+  const getMinutesFromClientY = useCallback((clientY, cellsEl) => {
+    if (!cellsEl) return TIME_START;
+    const rect = cellsEl.getBoundingClientRect();
+    const yInCells = clientY - rect.top;
+    const minutes = Math.round(yInCells / minuteHeightPx + TIME_START);
     return Math.max(TIME_START, Math.min(TIME_END, Math.round(minutes / 15) * 15));
   }, [TIME_START, TIME_END, minuteHeightPx]);
 
@@ -293,17 +303,18 @@ const CalendarGrid = ({
   };
 
   const handleCellMouseDown = (e, day) => {
-    if (e.button !== 0 || !shellRef.current) return;
+    if (e.button !== 0) return;
 
-    const startY = e.clientY - shellRef.current.getBoundingClientRect().top;
-    const startMinutesSnapped = getMinutesFromY(startY);
+    const cellsEl = e.currentTarget.closest('.calendar-grid__cells');
+    if (!cellsEl) return;
+
+    const startMinutesSnapped = getMinutesFromClientY(e.clientY, cellsEl);
 
     const dragState = { day, startMinutes: startMinutesSnapped, currentMinutes: startMinutesSnapped };
     setDragging(dragState);
 
     const handleMouseMove = (ev) => {
-      const currentY = ev.clientY - shellRef.current.getBoundingClientRect().top;
-      const currentMinutes = Math.max(startMinutesSnapped, getMinutesFromY(currentY));
+      const currentMinutes = Math.max(startMinutesSnapped, getMinutesFromClientY(ev.clientY, cellsEl));
       setDragging((prev) => (prev ? { ...prev, currentMinutes } : null));
     };
 
@@ -403,7 +414,10 @@ const CalendarGrid = ({
   };
 
   const getBlockClasses = (block, tier, recovery) => {
-    const isCalendar = block.sourceType === 'google_calendar' || block.sourceType === 'calendar';
+    const isCalendar = block.sourceType === 'google_calendar'
+      || block.sourceType === 'microsoft_calendar'
+      || block.sourceType === 'outlook'
+      || block.sourceType === 'calendar';
     const isCommitment = block.sourceType === 'commitment';
     const isGenerated = !recovery
       && (block.layer === 'generated' || block.isGeneratedSchedule || block.sourceType === 'task');
@@ -433,7 +447,8 @@ const CalendarGrid = ({
     if (isWindDownBlock(block)) return 'Protected';
     if (recovery) return block.sourceType === 'lunch' ? 'Meal' : 'Recovery';
     if (block.layer === 'generated' || block.isGeneratedSchedule || block.sourceType === 'task') return 'Forecast';
-    if (block.sourceType === 'google_calendar' || block.sourceType === 'calendar') return 'Calendar';
+    if (block.sourceType === 'microsoft_calendar' || block.sourceType === 'outlook') return 'Outlook';
+    if (block.sourceType === 'google_calendar' || block.sourceType === 'calendar') return 'Google Calendar';
     if (block.sourceType === 'commitment') return 'Commitment';
     return 'Fixed';
   };
@@ -508,7 +523,11 @@ const CalendarGrid = ({
                     ? 'recovery'
                     : blockSizeTier(geometry.height);
                   const showLabel = tier !== 'micro';
-                  const showDuration = tier === 'normal' || tier === 'medium';
+                  const showDuration = recovery
+                    ? tier !== 'micro'
+                    : (tier === 'normal' || tier === 'medium');
+                  const projectColor = resolveBlockProjectColor(block, projects, tasksById);
+                  const projectBlockStyle = projectColor ? getProjectBlockStyle(projectColor) : null;
                   const title = morningRoutine
                     ? (block.name || block.title || 'Morning Routine')
                     : (block.name || block.title || '');
@@ -521,7 +540,7 @@ const CalendarGrid = ({
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         transition={{ duration: 0.12 }}
-                        className={getBlockClasses(block, tier, recovery)}
+                        className={`${getBlockClasses(block, tier, recovery)}${projectColor ? ' calendar-grid__block--project-colored' : ''}`}
                         style={{
                           top: `${geometry.top}px`,
                           left: layout.left,
@@ -529,6 +548,7 @@ const CalendarGrid = ({
                           height: `${geometry.height}px`,
                           zIndex: layout.zIndex,
                           cursor: block.readOnly ? 'pointer' : 'move',
+                          ...(projectBlockStyle ?? {}),
                         }}
                         title={`${title} · ${timeRange} (${durationLabel})`}
                         onMouseDown={(e) => handleBlockMouseDown(e, block)}
@@ -540,9 +560,22 @@ const CalendarGrid = ({
                         {showLabel && (
                           <div className="calendar-grid__block-label">{getBlockLabel(block, recovery)}</div>
                         )}
-                        <div className="calendar-grid__block-title">{title}</div>
-                        {showDuration && (
-                          <div className="calendar-grid__block-time">{durationLabel}</div>
+                        {recovery ? (
+                          <>
+                            {tier !== 'micro' && (
+                              <div className="calendar-grid__block-title">{timeRange}</div>
+                            )}
+                            {showDuration && (
+                              <div className="calendar-grid__block-time">{durationLabel}</div>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <div className="calendar-grid__block-title">{title}</div>
+                            {showDuration && (
+                              <div className="calendar-grid__block-time">{durationLabel}</div>
+                            )}
+                          </>
                         )}
 
                         {!block.readOnly && tier !== 'micro' && (

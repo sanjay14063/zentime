@@ -5,6 +5,8 @@
  * Separates user-input data from AI-inferred metadata.
  */
 
+import { normalizeRigidityLevel } from '../execution/scheduling/conflictPolicy.js';
+
 /**
  * Task Data Model
  * 
@@ -205,7 +207,10 @@ export const createTask = (userInput, userId) => {
  * - startTime: string (HH:mm format, e.g., "09:00")
  * - endTime: string (HH:mm format, e.g., "17:00")
  * - daysOfWeek: number[] (0=Sunday, 1=Monday, ..., 6=Saturday)
- * - rigidityLevel: 'hard' | 'semi-flexible' (hard = cannot move, semi-flexible = can shift ±30min)
+ * - rigidityLevel: 'hard' | 'preferred' | 'soft'
+ *   hard = cannot move (default)
+ *   preferred = keep this time if possible
+ *   soft = must stay on the calendar but time can move
  * 
  * Metadata:
  * - userId: string
@@ -356,20 +361,56 @@ export const createProject = (userInput, userId) => {
 /**
  * Helper function to create a new recurring anchor
  */
-export const createRecurringAnchor = (userInput, userId) => {
-  const toMinutes = (value) => {
-    const [h, m] = String(value || '00:00').split(':').map(Number);
-    return (h * 60) + (m || 0);
+const IMMUTABLE_RECORD_FIELDS = new Set(['id', 'userId', 'createdAt']);
+
+/**
+ * Drop identity and creation fields so an edit can never rewrite them.
+ * @param {Record<string, unknown>} fields
+ */
+export const withoutImmutableRecordFields = (fields = {}) => Object.fromEntries(
+  Object.entries(fields).filter(([key]) => !IMMUTABLE_RECORD_FIELDS.has(key)),
+);
+
+const clockTimeToMinutes = (value) => {
+  const [h, m] = String(value || '00:00').split(':').map(Number);
+  return (h * 60) + (m || 0);
+};
+
+/**
+ * Fields for editing an existing recurring anchor. Keeps `createdAt`, stamps `updatedAt`.
+ */
+export const buildRecurringAnchorUpdate = (userInput, now = new Date()) => {
+  const fields = withoutImmutableRecordFields(userInput);
+  const startMinutes = Number(fields.startMinutes ?? clockTimeToMinutes(fields.startTime));
+  const endMinutes = Number(fields.endMinutes ?? clockTimeToMinutes(fields.endTime));
+  return {
+    ...fields,
+    startMinutes,
+    endMinutes,
+    durationMinutes: Number(fields.durationMinutes ?? Math.max(0, endMinutes - startMinutes)),
+    rigidityLevel: normalizeRigidityLevel(fields.rigidityLevel),
+    updatedAt: now.toISOString(),
   };
-  const startMinutes = Number(userInput.startMinutes ?? toMinutes(userInput.startTime));
-  const endMinutes = Number(userInput.endMinutes ?? toMinutes(userInput.endTime));
+};
+
+/**
+ * Fields for editing an existing one-off event. Keeps `createdAt`, stamps `updatedAt`.
+ */
+export const buildOneOffEventUpdate = (userInput, now = new Date()) => ({
+  ...withoutImmutableRecordFields(userInput),
+  updatedAt: now.toISOString(),
+});
+
+export const createRecurringAnchor = (userInput, userId) => {
+  const startMinutes = Number(userInput.startMinutes ?? clockTimeToMinutes(userInput.startTime));
+  const endMinutes = Number(userInput.endMinutes ?? clockTimeToMinutes(userInput.endTime));
   return {
     ...RecurringAnchorSchema,
     ...userInput,
     startMinutes,
     endMinutes,
     durationMinutes: Number(userInput.durationMinutes ?? Math.max(0, endMinutes - startMinutes)),
-    rigidityLevel: userInput.rigidityLevel === 'hard' ? 'hard' : 'soft',
+    rigidityLevel: normalizeRigidityLevel(userInput.rigidityLevel),
     userId,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),

@@ -1,0 +1,278 @@
+/* Ambient canvas — layered atmosphere behind UI. Never captures pointer events.
+   Scroll progress (--ambient-scroll 0–1) is written by useAmbientScroll (no React thrash).
+   Prefer soft radial gradients over heavy filter:blur for GPU cost. */
+
+.ambient-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  isolation: isolate;
+  --ambient-scroll: 0;
+  --ambient-phase: 0;
+  --ambient-intensity: 1;
+  background-color: var(--bg-color);
+}
+
+.ambient-canvas__foundation,
+.ambient-canvas__base,
+.ambient-canvas__orb-track,
+.ambient-canvas__orb,
+.ambient-canvas__beam,
+.ambient-canvas__mesh,
+.ambient-canvas__veil {
+  position: absolute;
+  pointer-events: none;
+}
+
+.ambient-canvas__foundation,
+.ambient-canvas__base,
+.ambient-canvas__beam,
+.ambient-canvas__mesh,
+.ambient-canvas__veil {
+  inset: 0;
+}
+
+/* Solid base so route/lazy gaps never flash empty */
+.ambient-canvas__foundation {
+  background: var(--bg-color);
+}
+
+/* Near wash — stronger at top of page, eases as you scroll */
+.ambient-canvas__base--near {
+  background:
+    radial-gradient(115% 70% at 18% -8%, color-mix(in srgb, var(--ambient-a) 58%, transparent), transparent 58%),
+    radial-gradient(90% 55% at 88% 8%, color-mix(in srgb, var(--ambient-b) 42%, transparent), transparent 52%),
+    radial-gradient(55% 40% at 52% 18%, color-mix(in srgb, var(--ambient-c) 16%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg-color) 92%, #000) 0%, var(--bg-color) 100%);
+  opacity: calc((0.9 - (var(--ambient-scroll, 0) * 0.28)) * var(--ambient-intensity, 1));
+  transform: translate3d(0, calc(var(--ambient-scroll, 0) * -1.5%), 0);
+  transition:
+    opacity 520ms var(--ease-out, ease),
+    background 720ms var(--ease-out, ease);
+  will-change: transform, opacity;
+}
+
+/* Far wash — blooms in as scroll/phase advances (section depth) */
+.ambient-canvas__base--far {
+  background:
+    radial-gradient(100% 80% at 70% 110%, color-mix(in srgb, var(--ambient-c) 48%, transparent), transparent 55%),
+    radial-gradient(85% 60% at 8% 70%, color-mix(in srgb, var(--ambient-a) 28%, transparent), transparent 50%),
+    radial-gradient(70% 50% at 50% 40%, color-mix(in srgb, var(--ambient-b) 18%, transparent), transparent 60%);
+  opacity: calc((0.22 + (var(--ambient-scroll, 0) * 0.55) + (var(--ambient-phase, 0) * 0.2)) * var(--ambient-intensity, 1));
+  transform: translate3d(
+    calc(var(--ambient-phase, 0) * 1.5%),
+    calc(var(--ambient-scroll, 0) * 2%),
+    0
+  );
+  transition:
+    opacity 600ms var(--ease-out, ease),
+    background 800ms var(--ease-out, ease);
+  will-change: transform, opacity;
+}
+
+/* Tracks carry scroll/phase transforms (GPU). */
+.ambient-canvas__orb-track {
+  inset: auto;
+  transition: none;
+}
+
+.ambient-canvas__orb-track--a {
+  top: -22vmax;
+  left: -18vmax;
+  width: 58vmax;
+  height: 58vmax;
+  transform: translate3d(
+    calc(var(--ambient-scroll, 0) * -3.5vmax + var(--ambient-phase, 0) * 1.6vmax),
+    calc(var(--ambient-scroll, 0) * 2.8vmax),
+    0
+  ) scale(calc(1 + var(--ambient-scroll, 0) * 0.04));
+}
+
+.ambient-canvas__orb-track--b {
+  right: -20vmax;
+  bottom: -16vmax;
+  width: 52vmax;
+  height: 52vmax;
+  transform: translate3d(
+    calc(var(--ambient-scroll, 0) * 3vmax - var(--ambient-phase, 0) * 2vmax),
+    calc(var(--ambient-scroll, 0) * -3.5vmax),
+    0
+  ) scale(calc(1.02 + var(--ambient-phase, 0) * 0.03));
+}
+
+.ambient-canvas__orb-track--c {
+  top: 30%;
+  left: 40%;
+  width: 34vmax;
+  height: 34vmax;
+  transform: translate3d(
+    calc(var(--ambient-scroll, 0) * 2vmax),
+    calc(var(--ambient-scroll, 0) * 4vmax + var(--ambient-phase, 0) * -1.5vmax),
+    0
+  );
+}
+
+/* Soft orbs via gradient only — avoid large filter:blur */
+.ambient-canvas__orb {
+  inset: 0;
+  border-radius: 50%;
+  opacity: calc(0.85 * var(--ambient-intensity, 1));
+  background: radial-gradient(circle at 50% 50%, var(--orb-color), transparent 68%);
+  transition: background 720ms var(--ease-out, ease), opacity 480ms var(--ease-out, ease);
+}
+
+.ambient-canvas__orb--a { --orb-color: var(--ambient-a); }
+.ambient-canvas__orb--b { --orb-color: var(--ambient-b); }
+.ambient-canvas__orb--c {
+  --orb-color: var(--ambient-c);
+  opacity: calc(0.5 * var(--ambient-intensity, 1));
+}
+
+/* Soft diagonal beam — scroll-linked geometry, no particles */
+.ambient-canvas__beam {
+  opacity: calc((0.08 + var(--ambient-scroll, 0) * 0.12) * var(--ambient-intensity, 1));
+  background: linear-gradient(
+    118deg,
+    transparent 32%,
+    color-mix(in srgb, var(--ambient-a) 22%, transparent) 48%,
+    color-mix(in srgb, var(--ambient-b) 16%, transparent) 54%,
+    transparent 68%
+  );
+  transform: translate3d(
+    calc(var(--ambient-scroll, 0) * -4%),
+    calc(var(--ambient-phase, 0) * 3%),
+    0
+  ) rotate(calc(var(--ambient-scroll, 0) * -2deg));
+  mask-image: radial-gradient(ellipse at 50% 40%, #000 10%, transparent 72%);
+  transition: opacity 500ms var(--ease-out, ease);
+}
+
+.ambient-canvas__mesh {
+  opacity: calc(0.12 * var(--ambient-intensity, 1));
+  background-image:
+    linear-gradient(rgba(152, 173, 218, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(152, 173, 218, 0.035) 1px, transparent 1px);
+  background-size: 80px 80px;
+  background-position:
+    calc(var(--ambient-scroll, 0) * -16px) calc(var(--ambient-scroll, 0) * -10px);
+  mask-image: radial-gradient(ellipse at 50% 24%, #000 12%, transparent 70%);
+  transition: opacity 600ms var(--ease-out, ease);
+}
+
+.ambient-canvas__veil {
+  background:
+    radial-gradient(80% 55% at 50% 110%, var(--ambient-veil), transparent 68%),
+    linear-gradient(180deg, transparent 42%, color-mix(in srgb, var(--bg-color) 55%, transparent) 100%);
+  transition: background 700ms var(--ease-out, ease);
+}
+
+/* Very slow drift — only when --live and not reduced-motion/mobile */
+.ambient-canvas--live .ambient-canvas__orb--a {
+  animation: ambient-drift-a 64s ease-in-out infinite alternate;
+}
+
+.ambient-canvas--live .ambient-canvas__orb--b {
+  animation: ambient-drift-b 78s ease-in-out infinite alternate;
+}
+
+.ambient-canvas--live .ambient-canvas__orb--c {
+  animation: ambient-drift-c 70s ease-in-out infinite alternate;
+}
+
+@keyframes ambient-drift-a {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(2vmax, 1.2vmax, 0); }
+}
+
+@keyframes ambient-drift-b {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-1.6vmax, -1.2vmax, 0); }
+}
+
+@keyframes ambient-drift-c {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(1vmax, -1.4vmax, 0); }
+}
+
+.ambient-canvas--static .ambient-canvas__orb {
+  animation: none !important;
+}
+
+.ambient-canvas--static .ambient-canvas__mesh {
+  opacity: 0.08;
+  background-position: 0 0;
+}
+
+.ambient-canvas--static .ambient-canvas__beam {
+  transform: none;
+}
+
+.ambient-canvas--shell {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+
+@media (max-width: 768px) {
+  .ambient-canvas {
+    --ambient-intensity: 0.55;
+  }
+
+  .ambient-canvas__base--near,
+  .ambient-canvas__base--far {
+    will-change: auto;
+    /* Scroll-linked transforms still apply; skip continuous will-change cost */
+  }
+
+  .ambient-canvas__orb-track--a,
+  .ambient-canvas__orb-track--b {
+    width: 48vmax;
+    height: 48vmax;
+  }
+
+  .ambient-canvas__orb-track--c,
+  .ambient-canvas__orb--c,
+  .ambient-canvas__mesh,
+  .ambient-canvas__beam {
+    display: none;
+  }
+
+  .ambient-canvas--live .ambient-canvas__orb--a,
+  .ambient-canvas--live .ambient-canvas__orb--b,
+  .ambient-canvas--live .ambient-canvas__orb--c {
+    animation: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-canvas__orb,
+  .ambient-canvas__base,
+  .ambient-canvas__mesh,
+  .ambient-canvas__beam,
+  .ambient-canvas__orb-track {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+
+  .ambient-canvas__base--near,
+  .ambient-canvas__base--far {
+    will-change: auto;
+    opacity: calc(0.7 * var(--ambient-intensity, 1));
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ambient-canvas__orb-track,
+  .ambient-canvas__beam,
+  .ambient-canvas__mesh {
+    display: none;
+  }
+
+  .ambient-canvas__base--far {
+    opacity: 0.15;
+  }
+}

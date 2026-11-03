@@ -1,15 +1,15 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { HiX } from 'react-icons/hi';
+import { backdropMotion, modalMotion } from '../ui/motionPresets';
 import {
   parseNaturalLanguageTaskInput,
   mergeAutofillFields,
 } from '../services/taskBehaviorEngine';
 import { resolveDurationDisplay } from '../services/durationDisplay';
 import { captureEstimateMetadataForTask } from '../services/taskExecutionMetadata';
-import TaskRichTextEditor from './TaskRichTextEditor';
-import TaskSubtaskList from './TaskSubtaskList';
 import { normalizeDescription, serializeSubtasks } from '../services/subtasks';
+import GlideSelect from './GlideSelect';
 
 const TaskForm = ({
   task,
@@ -38,9 +38,9 @@ const TaskForm = ({
   );
   const [newProjectName, setNewProjectName] = useState('');
   const [creatingProject, setCreatingProject] = useState(false);
-  const [showDetails, setShowDetails] = useState(false);
   const [description, setDescription] = useState('');
   const [subtasks, setSubtasks] = useState([]);
+  const [tagDraft, setTagDraft] = useState('');
   const touchedRef = useRef({
     title: false,
     duration: false,
@@ -63,9 +63,11 @@ const TaskForm = ({
 
   const projectList = useMemo(() => {
     if (projects instanceof Map) {
-      return [...projects.values()].sort((a, b) =>
-        (a.name || '').localeCompare(b.name || '')
-      );
+      return [...projects.values()]
+        .filter((p) => !p.archived)
+        .sort((a, b) =>
+          (a.name || '').localeCompare(b.name || '')
+        );
     }
     return [];
   }, [projects]);
@@ -100,7 +102,7 @@ const TaskForm = ({
       setTagsInput(Array.isArray(task.tags) ? task.tags.join(', ') : '');
       setDescription(task.description || '');
       setSubtasks(task.subtasks || []);
-      setShowDetails(Boolean(task.description || task.subtasks?.length));
+      setTagDraft('');
     } else {
       setTitle(initialTitle || '');
       setProjectId(defaultProjectId || '');
@@ -111,9 +113,27 @@ const TaskForm = ({
       setPriority(3);
       setDescription('');
       setSubtasks([]);
-      setShowDetails(false);
+      setTagDraft('');
     }
   }, [task, defaultProjectId, initialTitle]);
+
+  useEffect(() => {
+    if (task) return;
+    if (!projectId) return;
+    const project = projects instanceof Map ? projects.get(projectId) : null;
+    const defaults = project?.defaultTaskSettings;
+    if (!defaults) return;
+
+    if (!touchedRef.current.priority && defaults.priority != null) {
+      setPriority(defaults.priority);
+    }
+    if (!touchedRef.current.duration && defaults.estimatedDuration != null) {
+      setDuration(String(defaults.estimatedDuration));
+    }
+    if (!touchedRef.current.difficulty && defaults.difficulty) {
+      setDifficulty(defaults.difficulty);
+    }
+  }, [projectId, projects, task]);
 
   const buildPayload = (parsed = null) => {
     const merged = mergeAutofillFields(
@@ -228,40 +248,23 @@ const TaskForm = ({
   return (
     <AnimatePresence>
       <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
+        {...backdropMotion}
         onClick={onCancel}
-        style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(0, 0, 0, 0.45)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 1000,
-          padding: 'var(--spacing-4)',
-        }}
+        className="zen-overlay"
+        style={{ zIndex: 1500 }}
       >
         <motion.div
-          initial={{ scale: 0.98, y: 8 }}
-          animate={{ scale: 1, y: 0 }}
-          exit={{ scale: 0.98, y: 8 }}
+          {...modalMotion}
           onClick={(e) => e.stopPropagation()}
-          className="zen-modal"
-          style={{
-            maxWidth: '480px',
-            width: '100%',
-            maxHeight: '90vh',
-            overflowY: 'auto',
-          }}
+          className="zen-dialog"
+          style={{ width: 'min(100%, 480px)', maxWidth: '480px' }}
         >
-          <div className="zen-modal__header">
-            <h2 className="zen-modal__title">{task ? 'Edit task' : 'Add task'}</h2>
-            <button type="button" onClick={onCancel} className="zen-icon-btn" aria-label="Close">
+          <header className="zen-dialog__header">
+            <h2 className="zen-dialog__title">{task ? 'Edit task' : 'Add task'}</h2>
+            <button type="button" onClick={onCancel} className="btn-icon" aria-label="Close">
               <HiX />
             </button>
-          </div>
+          </header>
 
           <form onSubmit={handleSubmit} className="zen-form">
             <label className="zen-label" htmlFor="title">Task</label>
@@ -280,7 +283,7 @@ const TaskForm = ({
             <button
               type="button"
               onClick={handleAutofill}
-              className="zen-btn zen-btn--ghost zen-btn--sm"
+              className="btn btn-ghost btn-sm"
               disabled={!title.trim()}
             >
               Autofill details
@@ -305,19 +308,22 @@ const TaskForm = ({
               </div>
               <div>
                 <label className="zen-label" htmlFor="difficulty">Difficulty</label>
-                <select
+                <GlideSelect
                   id="difficulty"
+                  fullWidth
+                  ariaLabel="Difficulty"
                   value={difficulty}
-                  onChange={(e) => {
+                  options={[
+                    { value: 'low', label: 'Low' },
+                    { value: 'medium', label: 'Medium' },
+                    { value: 'high', label: 'High' },
+                  ]}
+                  onChange={(next) => {
                     touchedRef.current.difficulty = true;
-                    setDifficulty(e.target.value);
+                    setDifficulty(next);
                   }}
-                  className="zen-input"
-                >
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
+                  rememberPosition
+                />
               </div>
             </div>
 
@@ -343,19 +349,21 @@ const TaskForm = ({
             </div>
 
             <label className="zen-label" htmlFor="projectId">Project</label>
-            <select
+            <GlideSelect
               id="projectId"
+              fullWidth
+              ariaLabel="Project"
               value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-              className="zen-input"
-            >
-              <option value="">No project</option>
-              {projectList.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name || 'Untitled'}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: 'No project' },
+                ...projectList.map((p) => ({
+                  value: p.id,
+                  label: p.name || 'Untitled',
+                })),
+              ]}
+              onChange={(next) => setProjectId(next)}
+              rememberPosition
+            />
             {onCreateProject && (
               <div className="zen-form__inline">
                 <input
@@ -369,7 +377,7 @@ const TaskForm = ({
                   type="button"
                   onClick={handleCreateProject}
                   disabled={creatingProject || !newProjectName.trim()}
-                  className="zen-btn zen-btn--ghost zen-btn--sm"
+                  className="btn btn-ghost btn-sm"
                 >
                   Create
                 </button>
@@ -392,17 +400,68 @@ const TaskForm = ({
             />
 
             <label className="zen-label" htmlFor="tags">Tags</label>
-            <input
-              type="text"
-              id="tags"
-              value={tagsInput}
-              onChange={(e) => {
-                touchedRef.current.tags = true;
-                setTagsInput(e.target.value);
-              }}
-              placeholder="deep work, admin"
-              className="zen-input"
-            />
+            <div className="tag-editor">
+              {tagsInput.split(',').map((t) => t.trim()).filter(Boolean).map((tag) => (
+                <span key={tag} className="tag">
+                  {tag}
+                  <button
+                    type="button"
+                    className="tag__remove"
+                    aria-label={`Remove tag ${tag}`}
+                    onClick={() => {
+                      touchedRef.current.tags = true;
+                      const next = tagsInput
+                        .split(',')
+                        .map((item) => item.trim())
+                        .filter(Boolean)
+                        .filter((item) => item !== tag);
+                      setTagsInput(next.join(', '));
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              <input
+                id="tags"
+                type="text"
+                className="tag-editor__input"
+                value={tagDraft}
+                onChange={(e) => setTagDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ',') {
+                    e.preventDefault();
+                    const next = tagDraft.trim().replace(/,$/, '');
+                    if (!next) return;
+                    const existing = tagsInput.split(',').map((item) => item.trim()).filter(Boolean);
+                    if (existing.some((item) => item.toLowerCase() === next.toLowerCase())) {
+                      setTagDraft('');
+                      return;
+                    }
+                    touchedRef.current.tags = true;
+                    setTagsInput([...existing, next].join(', '));
+                    setTagDraft('');
+                  }
+                  if (e.key === 'Backspace' && !tagDraft) {
+                    const existing = tagsInput.split(',').map((item) => item.trim()).filter(Boolean);
+                    if (!existing.length) return;
+                    touchedRef.current.tags = true;
+                    setTagsInput(existing.slice(0, -1).join(', '));
+                  }
+                }}
+                onBlur={() => {
+                  const next = tagDraft.trim();
+                  if (!next) return;
+                  const existing = tagsInput.split(',').map((item) => item.trim()).filter(Boolean);
+                  if (!existing.some((item) => item.toLowerCase() === next.toLowerCase())) {
+                    touchedRef.current.tags = true;
+                    setTagsInput([...existing, next].join(', '));
+                  }
+                  setTagDraft('');
+                }}
+                placeholder={tagsInput.trim() ? 'Add tag' : 'Type a tag, then Enter'}
+              />
+            </div>
 
             <label className="zen-label" htmlFor="deadline">Deadline</label>
             <input
@@ -416,34 +475,13 @@ const TaskForm = ({
               className="zen-input"
             />
 
-            {!showDetails ? (
-              <button
-                type="button"
-                className="zen-btn zen-btn--ghost zen-btn--sm task-form__details-toggle"
-                onClick={() => setShowDetails(true)}
-              >
-                Add notes & steps
-              </button>
-            ) : (
-              <div className="task-form__details">
-                <label className="zen-label">Description</label>
-                <TaskRichTextEditor
-                  value={description}
-                  onChange={setDescription}
-                  placeholder="Context needed to execute this task…"
-                />
-                <label className="zen-label">Subtasks</label>
-                <TaskSubtaskList subtasks={subtasks} onChange={setSubtasks} />
-              </div>
-            )}
-
             {error && <p className="zen-form__error">{error}</p>}
 
             <div className="zen-form__actions">
-              <button type="button" onClick={onCancel} className="zen-btn zen-btn--ghost">
+              <button type="button" onClick={onCancel} className="btn btn-ghost">
                 Cancel
               </button>
-              <button type="submit" className="zen-btn zen-btn--primary">
+              <button type="submit" className="btn btn-primary">
                 {task ? 'Save' : 'Add task'}
               </button>
             </div>

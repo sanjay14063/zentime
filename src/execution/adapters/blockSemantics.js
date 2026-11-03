@@ -51,7 +51,7 @@ export function isProtectedRecoveryBlock(block) {
 export function isNonExecutableCommitment(block) {
   if (!block) return false;
   const type = String(block.type ?? '').toUpperCase();
-  if (type === ExecutionBlockType.COMMITMENT || block.sourceType === 'commitment' || block.sourceType === 'calendar') {
+  if (type === ExecutionBlockType.COMMITMENT || block.sourceType === 'commitment' || block.sourceType === 'calendar' || block.sourceType === 'google_calendar' || block.sourceType === 'microsoft_calendar' || block.sourceType === 'outlook') {
     return true;
   }
   if (block.type === 'scheduled' && !block.taskId) return true;

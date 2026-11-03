@@ -1,5 +1,4 @@
 import React from 'react';
-import { motion } from 'framer-motion';
 import { HiArrowRight, HiLightningBolt, HiMoon, HiSparkles, HiSun } from 'react-icons/hi';
 import './ZenForecast.css';
 
@@ -27,12 +26,7 @@ const ZenForecast = ({ forecast, currentEnergy, onPrimaryAction }) => {
   const EnergyIcon = energyIconMap[currentEnergy] || HiSparkles;
 
   return (
-    <motion.section
-      initial={{ opacity: 0, y: 18 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: 0.05, duration: 0.45 }}
-      className={`zen-forecast ${safeForecast.auraClass}`}
-    >
+    <section className={`zen-forecast ${safeForecast.auraClass}`}>
       <div className="zen-forecast__backdrop" />
       <div className="zen-forecast__grid">
         <div className="zen-forecast__hero">
@@ -110,7 +104,7 @@ const ZenForecast = ({ forecast, currentEnergy, onPrimaryAction }) => {
       <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>
         Guidance only. Execution and scheduling are managed by centralized state.
       </span>
-    </motion.section>
+    </section>
   );
 };
 

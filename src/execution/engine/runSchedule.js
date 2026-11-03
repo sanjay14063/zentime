@@ -61,12 +61,19 @@ export function runSchedule(input = {}, options = {}) {
     });
     timeline = optimization.timeline;
 
+    const taskContext = buildTaskContext(schedulingContext.tasks);
     const hardCheck = validateScheduleHardConstraints(timeline, schedulingContext, {
       commitmentReference: schedulerResult.timeline,
-      taskContext: buildTaskContext(schedulingContext.tasks),
+      taskContext,
     });
-    if (!hardCheck.valid && import.meta.env?.DEV) {
-      console.warn('[ZenTime] Optimized schedule failed hard constraint check', hardCheck.violations);
+    if (!hardCheck.valid) {
+      timeline = schedulerResult.timeline;
+      optimization = {
+        ...optimization,
+        timeline,
+        strategy: 'baseline',
+        revertedFromInvalidOptimization: true,
+      };
     }
 
     const horizonViolations = findPlanningHorizonViolations(timeline, schedulingContext);

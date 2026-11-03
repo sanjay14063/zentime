@@ -14,9 +14,8 @@
 
 .execution-assistant__label {
   font-size: var(--font-size-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-muted, rgba(248, 250, 252, 0.65));
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
   margin-bottom: var(--spacing-1);
 }
 
@@ -28,17 +27,8 @@
 
 .execution-assistant__meta {
   font-size: var(--font-size-sm);
-  color: var(--text-muted, rgba(248, 250, 252, 0.72));
+  color: var(--text-muted);
   margin-bottom: var(--spacing-3);
-}
-
-.execution-assistant__timeline {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-2);
-  margin-bottom: var(--spacing-3);
-  font-size: var(--font-size-xs);
-  color: var(--text-muted, rgba(248, 250, 252, 0.6));
 }
 
 .execution-assistant__actions {

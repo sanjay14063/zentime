@@ -2,6 +2,11 @@
  * Deterministic component scorers for task priority.
  */
 
+import {
+  projectDeadlineFocusBoost,
+  projectPriorityToNumeric,
+} from '../../services/projectModel.js';
+
 /** @typedef {import('../models/ExecutionTask.ts').ExecutionTask} ExecutionTask */
 /** @typedef {import('../models/ExecutionContext.ts').ExecutionContext} ExecutionContext */
 
@@ -88,16 +93,26 @@ export function scoreProjectImportance(task, context) {
 
   const project = context.projects.find((p) => p.id === task.projectId);
   if (!project) return 4;
+  if (project.archived) return 1;
 
   let points = 6;
 
   if (project.executionMode === 'sequential') points += 2;
+
+  const priorityNumeric = projectPriorityToNumeric(project.priority);
+  points += priorityNumeric - 3;
 
   const openTasks = context.tasks.filter(
     (t) => t.projectId === project.id && t.status !== 'completed'
   ).length;
   if (openTasks >= 3) points += 1;
   if (openTasks === 1) points += 1;
+
+  if (project.schedulingPreference === 'deadline-focused' && project.deadline) {
+    const now = context.currentTime ? new Date(context.currentTime) : new Date(`${context.currentDate}T12:00:00`);
+    const boost = projectDeadlineFocusBoost(project.deadline, now);
+    points += Math.round(boost * 3);
+  }
 
   return clamp(points, 0, 10);
 }

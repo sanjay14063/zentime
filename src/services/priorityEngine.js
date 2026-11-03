@@ -4,6 +4,10 @@
 
 import { computeProjectBlocking } from './executionOrdering';
 import { TASK_STATUS } from './normalization';
+import {
+  projectDeadlineFocusBoost,
+  projectPriorityToNumeric,
+} from './projectModel';
 
 const DEBUG_PRIORITY = import.meta.env?.DEV && import.meta.env?.VITE_DEBUG_PRIORITY === 'true';
 
@@ -74,6 +78,20 @@ export const getPriorityLabel = (scoreOrPriority) => {
   return 'Background';
 };
 
+/**
+ * Collapse the engine score (0–100) to three user-facing bands.
+ * Uses the same thresholds as {@link getPriorityLabel}.
+ *
+ * @param {number} scoreOrPriority
+ * @returns {'Low' | 'Medium' | 'High'}
+ */
+export const getPriorityBand = (scoreOrPriority) => {
+  const fine = getPriorityLabel(scoreOrPriority);
+  if (fine === 'High' || fine === 'Critical') return 'High';
+  if (fine === 'Medium') return 'Medium';
+  return 'Low';
+};
+
 const safeDate = (value) => {
   if (!value) return null;
   const d = value instanceof Date ? value : new Date(value);
@@ -129,7 +147,7 @@ export const calculatePriority = (task, context) => {
   rawSum += importanceScore * weights.personalImportance;
   factors.push({ name: 'importance', score: importanceScore });
 
-  const projectScore = calculateProjectScore(task, projects);
+  const projectScore = calculateProjectScore(task, projects, currentTime);
   rawSum += projectScore * weights.projectImportance;
   factors.push({ name: 'project', score: projectScore });
 
@@ -229,13 +247,28 @@ const calculateImportanceScore = (task) => {
   return clamp((p / 5) * 100, 0, 100);
 };
 
-const calculateProjectScore = (task, projects) => {
+const calculateProjectScore = (task, projects, currentTime = new Date()) => {
   if (!task.projectId) return 50;
   const project = projects instanceof Map ? projects.get(task.projectId) : null;
   if (!project) return 50;
-  if (project.stalledStatus) return 30;
+  if (project.archived) return 20;
+
+  let score = 50;
+
+  if (project.stalledStatus) score -= 20;
+
   const velocity = safeScore(project.completionVelocity, 5);
-  return clamp(Math.max(30, Math.min(100, velocity * 10)), 30, 100);
+  score = clamp(Math.max(30, Math.min(100, velocity * 10)), 30, 100);
+
+  const priorityNumeric = projectPriorityToNumeric(project.priority);
+  score = clamp(score + (priorityNumeric - 3) * 8, 20, 100);
+
+  if (project.schedulingPreference === 'deadline-focused' && project.deadline) {
+    const boost = projectDeadlineFocusBoost(project.deadline, currentTime);
+    score = clamp(score + boost * 35, 20, 100);
+  }
+
+  return score;
 };
 
 const calculatePostponementScore = (task) => {

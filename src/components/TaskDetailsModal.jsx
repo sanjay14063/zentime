@@ -97,10 +97,10 @@ export default function TaskDetailsModal({
       >
         <motion.div
           className="task-details-modal zen-surface-card"
-          initial={{ opacity: 0, scale: 0.96, y: 10 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.98, y: 6 }}
-          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.15 }}
           onClick={(event) => event.stopPropagation()}
           role="dialog"
           aria-modal="true"
@@ -146,9 +146,9 @@ export default function TaskDetailsModal({
                 {menuOpen && (
                   <motion.div
                     className="task-details-modal__menu"
-                    initial={{ opacity: 0, scale: 0.96, y: -4 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
                     transition={{ duration: 0.14 }}
                     role="menu"
                   >
@@ -223,15 +223,8 @@ export default function TaskDetailsModal({
                 <span className={`zen-disclosure__chevron ${detailsOpen ? 'is-open' : ''}`} aria-hidden="true">▼</span>
                 Task notes & subtasks
               </button>
-              <AnimatePresence initial={false}>
-                {detailsOpen && (
-                  <motion.div
-                    className="task-details-modal__details"
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.2 }}
-                  >
+              {detailsOpen && (
+                <div className="task-details-modal__details">
                     {taskDescription && (
                       <div className="task-details-modal__notes">
                         <TaskRichTextEditor value={taskDescription} readOnly />
@@ -242,9 +235,8 @@ export default function TaskDetailsModal({
                         <TaskSubtaskList subtasks={task.subtasks} readOnly />
                       </div>
                     )}
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                </div>
+              )}
             </section>
           )}
 
@@ -259,21 +251,13 @@ export default function TaskDetailsModal({
                 <span className={`zen-disclosure__chevron ${whyOpen ? 'is-open' : ''}`} aria-hidden="true">▼</span>
                 Why this was scheduled
               </button>
-              <AnimatePresence initial={false}>
-                {whyOpen && (
-                  <motion.ul
-                    className="task-details-modal__reason-list"
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.2 }}
-                  >
+              {whyOpen && (
+                <ul className="task-details-modal__reason-list">
                     {reasonBullets.map((reason) => (
                       <li key={reason}>{reason}</li>
                     ))}
-                  </motion.ul>
-                )}
-              </AnimatePresence>
+                </ul>
+              )}
             </section>
           )}
 
@@ -288,15 +272,8 @@ export default function TaskDetailsModal({
                 <span className={`zen-disclosure__chevron ${advancedOpen ? 'is-open' : ''}`} aria-hidden="true">▼</span>
                 Advanced scheduling
               </button>
-              <AnimatePresence initial={false}>
-                {advancedOpen && (
-                  <motion.div
-                    className="task-details-modal__advanced"
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.2 }}
-                  >
+              {advancedOpen && (
+                <div className="task-details-modal__advanced">
                     {explanation.scoreBreakdown && (
                       <div className="task-details-modal__advanced-grid">
                         <div><span>Priority score</span><strong>{explanation.scoreBreakdown.total}</strong></div>
@@ -311,9 +288,8 @@ export default function TaskDetailsModal({
                         <TaskScheduleDebugInspector explanation={explanation} />
                       </div>
                     )}
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                </div>
+              )}
             </section>
           )}
         </motion.div>

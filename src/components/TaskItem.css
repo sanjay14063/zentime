@@ -1,17 +1,24 @@
 .task-item {
-  background: var(--secondary-bg);
+  background: var(--panel);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
-  padding: var(--spacing-3) var(--spacing-4);
-  transition: background var(--transition-base), box-shadow var(--transition-base), transform var(--transition-base), border-color var(--transition-base);
+  padding: var(--spacing-4) var(--spacing-5);
+  transition:
+    background var(--transition-base),
+    box-shadow var(--transition-base),
+    border-color var(--transition-base),
+    transform var(--transition-fast);
   cursor: grab;
   box-shadow: var(--shadow-sm);
 }
 
 .task-item:hover {
   border-color: var(--border-hover);
-  box-shadow: var(--shadow-md);
-  transform: translateY(-2px);
+  background: var(--panel-raised, var(--secondary-bg));
+  box-shadow:
+    var(--shadow-md),
+    0 0 18px color-mix(in srgb, var(--primary-color) 8%, transparent);
+  transform: translateY(-1px);
 }
 
 .task-item.completed {
@@ -20,14 +27,24 @@
 }
 
 .task-item.overdue {
-  border-color: #ff6b6b;
-  background: rgba(255, 107, 107, 0.05);
+  border-color: var(--danger-color);
+  background: color-mix(in srgb, var(--danger-tint) 70%, transparent);
 }
 
 .task-item.dragging {
-  opacity: 0.5;
-  transform: rotate(5deg);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  opacity: 0.72;
+  transform: scale(1.01);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 22px color-mix(in srgb, var(--primary-color) 16%, transparent);
+  border-color: var(--primary-tint-border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-item:hover,
+  .task-item.dragging {
+    transform: none;
+  }
 }
 
 .task-main-content {
@@ -84,7 +101,7 @@
 .priority-badge {
   padding: 0.15rem 0.4rem;
   border-radius: 6px;
-  color: white;
+  color: var(--text-on-accent);
   font-size: var(--font-size-xs);
   font-weight: 600;
   text-transform: uppercase;
@@ -100,8 +117,8 @@
 }
 
 .due-date.overdue {
-  background: rgba(255, 107, 107, 0.1);
-  color: #ff6b6b;
+  background: var(--danger-tint);
+  color: var(--danger-color);
 }
 
 .subtask-count {
@@ -153,7 +170,7 @@
 .project-badge {
   padding: 0.15rem 0.5rem;
   border-radius: 10px;
-  color: white;
+  color: var(--text-on-accent);
   font-size: var(--font-size-xs);
   font-weight: 600;
 }
@@ -310,26 +327,35 @@
 /* Responsive Design */
 @media (max-width: 768px) {
   .task-item {
-    padding: 1rem;
+    padding: var(--spacing-3);
   }
-  
+
   .task-header {
     flex-direction: column;
     align-items: flex-start;
-    gap: 0.5rem;
+    gap: var(--spacing-2);
   }
-  
+
   .task-meta {
     justify-content: flex-start;
   }
-  
+
   .task-footer {
     flex-direction: column;
-    align-items: flex-start;
-    gap: 0.5rem;
+    align-items: stretch;
+    gap: var(--spacing-2);
   }
-  
+
   .task-actions {
-    margin-top: 0.5rem;
+    margin-top: 0;
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-2);
+  }
+
+  .task-actions .btn,
+  .task-actions .zen-icon-btn {
+    min-height: 40px;
   }
 }

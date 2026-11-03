@@ -4,6 +4,7 @@ import {
   normalizeMorningActivationBufferMinutes,
 } from '../execution/config/morningActivationBuffer.js';
 import { normalizeExecutionIntensity } from '../execution/config/executionIntensityProfiles.js';
+import { currentAuthUid, readUserScopedItem, writeUserScopedItem } from './authSession';
 
 const STORAGE_KEY = 'zentime_scheduling_preferences';
 
@@ -23,9 +24,11 @@ export const SCHEDULING_PREFERENCES_CHANGED_EVENT = 'zentime:scheduling-preferen
  * @returns {typeof defaultSchedulingPreferences}
  */
 export function loadSchedulingPreferences() {
-  if (typeof window === 'undefined') return { ...defaultSchedulingPreferences };
+  if (typeof window === 'undefined' || !currentAuthUid()) {
+    return { ...defaultSchedulingPreferences };
+  }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readUserScopedItem(STORAGE_KEY);
     if (!raw) return { ...defaultSchedulingPreferences };
     const parsed = JSON.parse(raw);
     const morningBufferMinutes = parsed.enableMorningBuffer === false
@@ -52,13 +55,13 @@ export function loadSchedulingPreferences() {
  * @param {Partial<typeof defaultSchedulingPreferences>} prefs
  */
 export function saveSchedulingPreferences(prefs) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !currentAuthUid()) return;
   try {
     const existing = loadSchedulingPreferences();
     const morningBufferMinutes = normalizeMorningActivationBufferMinutes(
       prefs.morningBufferMinutes ?? existing.morningBufferMinutes
     );
-    window.localStorage.setItem(
+    writeUserScopedItem(
       STORAGE_KEY,
       JSON.stringify({
         ...existing,
@@ -67,7 +70,7 @@ export function saveSchedulingPreferences(prefs) {
         executionIntensity: normalizeExecutionIntensity(
           prefs.executionIntensity ?? existing.executionIntensity
         ),
-      })
+      }),
     );
     window.dispatchEvent(new CustomEvent(SCHEDULING_PREFERENCES_CHANGED_EVENT));
   } catch {

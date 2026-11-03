@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { collection, doc, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, setDoc, where } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, db } from '../firebase/config';
 import { buildDayCommitmentEvents } from '../services/scheduleCommitments';
@@ -7,9 +7,9 @@ import { generateSchedule, toLocalDateKey } from '../services/dayPlanner';
 import { buildZenForecast } from '../services/zenForecast';
 import { startTask } from '../services/executionEngine';
 import { normalizeAnchor } from '../services/normalization';
-import { connectAndSyncGoogleCalendar, refreshGoogleCalendar } from '../services/googleCalendar';
 import { useAppState } from './appState';
 import { useExecution } from '../contexts/ExecutionContext';
+import { useLocalDateKey } from '../hooks/useLocalDateKey';
 import { useExecutionActions } from '../hooks/useExecutionActions';
 import { isExecutableTaskBlock } from '../execution/adapters/blockSemantics.js';
 
@@ -17,15 +17,14 @@ export const useTodaysPlanController = () => {
   const [currentUser, setCurrentUser] = useState(null);
   const [plan, setPlan] = useState(null);
   const [googleCalendarEvents, setGoogleCalendarEvents] = useState([]);
+  const [microsoftCalendarEvents, setMicrosoftCalendarEvents] = useState([]);
   const [recurringAnchors, setRecurringAnchors] = useState([]);
   const [oneOffEvents, setOneOffEvents] = useState([]);
-  const [calendarConnection, setCalendarConnection] = useState(null);
   const [loading, setLoading] = useState(true);
   const [planning, setPlanning] = useState(false);
-  const [calendarActionLoading, setCalendarActionLoading] = useState(false);
-  const [calendarMessage, setCalendarMessage] = useState('');
   const [planMessage, setPlanMessage] = useState('');
 
+  const localDateKey = useLocalDateKey();
   const { dispatch } = useAppState();
   const { completeActiveTask } = useExecutionActions();
   const {
@@ -45,40 +44,48 @@ export const useTodaysPlanController = () => {
   useEffect(() => onAuthStateChanged(auth, setCurrentUser), []);
 
   useEffect(() => {
-    if (!currentUser) {
-      setPlan(null);
+    const uid = currentUser?.uid;
+    setPlan(null);
+    setGoogleCalendarEvents([]);
+    setMicrosoftCalendarEvents([]);
+    setRecurringAnchors([]);
+    setOneOffEvents([]);
+    if (!uid) {
       setLoading(false);
       return undefined;
     }
 
+    setLoading(true);
     const unsubscribers = [];
-    unsubscribers.push(onSnapshot(query(collection(db, 'google_calendar_events'), where('userId', '==', currentUser.uid)), (snapshot) => {
+    unsubscribers.push(onSnapshot(query(collection(db, 'google_calendar_events'), where('userId', '==', uid)), (snapshot) => {
       setGoogleCalendarEvents(snapshot.docs.map((docRef) => ({ id: docRef.id, ...docRef.data() }))
         .filter((event) => event.sourceType === 'google_calendar'));
     }));
-    unsubscribers.push(onSnapshot(query(collection(db, 'recurring_anchors'), where('userId', '==', currentUser.uid)), (snapshot) => {
+    unsubscribers.push(onSnapshot(query(collection(db, 'microsoft_calendar_events'), where('userId', '==', uid)), (snapshot) => {
+      setMicrosoftCalendarEvents(snapshot.docs.map((docRef) => ({ id: docRef.id, ...docRef.data() }))
+        .filter((event) => event.sourceType === 'microsoft_calendar' || event.sourceType === 'outlook'));
+    }));
+    unsubscribers.push(onSnapshot(query(collection(db, 'recurring_anchors'), where('userId', '==', uid)), (snapshot) => {
       setRecurringAnchors(snapshot.docs.map((docRef) => normalizeAnchor({ id: docRef.id, ...docRef.data() })));
     }));
-    unsubscribers.push(onSnapshot(query(collection(db, 'one_off_events'), where('userId', '==', currentUser.uid)), (snapshot) => {
+    unsubscribers.push(onSnapshot(query(collection(db, 'one_off_events'), where('userId', '==', uid)), (snapshot) => {
       setOneOffEvents(snapshot.docs.map((docRef) => ({ id: docRef.id, ...docRef.data() })));
     }));
-    const planDate = toLocalDateKey(new Date());
-    unsubscribers.push(onSnapshot(doc(db, 'daily_plans', `${currentUser.uid}_${planDate}`), (snapshot) => {
+    const planDate = localDateKey;
+    unsubscribers.push(onSnapshot(doc(db, 'daily_plans', `${uid}_${planDate}`), (snapshot) => {
       setPlan(snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null);
       setLoading(false);
     }));
-    unsubscribers.push(onSnapshot(doc(db, 'calendar_connections', currentUser.uid), (snapshot) => {
-      setCalendarConnection(snapshot.exists() ? snapshot.data() : null);
-    }));
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
-  }, [currentUser]);
+  }, [currentUser?.uid, localDateKey]);
 
   const commitmentEvents = useMemo(() => buildDayCommitmentEvents({
-    targetDate: new Date(),
+    targetDate: new Date(`${localDateKey}T12:00:00`),
     recurringAnchors,
     oneOffEvents,
     googleCalendarEvents,
-  }), [recurringAnchors, oneOffEvents, googleCalendarEvents]);
+    microsoftCalendarEvents,
+  }), [recurringAnchors, oneOffEvents, googleCalendarEvents, microsoftCalendarEvents, localDateKey]);
 
   const scheduleDiagnostics = daySchedule?.diagnostics ?? {};
   const scheduleWarnings = daySchedule?.warnings ?? [];
@@ -118,9 +125,9 @@ export const useTodaysPlanController = () => {
       const result = generateSchedule({
         tasks,
         projects,
-        targetDate: new Date(),
+        targetDate: new Date(`${localDateKey}T12:00:00`),
       });
-      const planDate = toLocalDateKey(new Date());
+      const planDate = localDateKey;
       await setDoc(doc(db, 'daily_plans', `${currentUser.uid}_${planDate}`), {
         userId: currentUser.uid,
         date: planDate,
@@ -134,26 +141,6 @@ export const useTodaysPlanController = () => {
       setPlanMessage('Could not refresh the plan.');
     } finally {
       setPlanning(false);
-    }
-  };
-
-  const syncCalendar = async () => {
-    if (!currentUser) return;
-    setCalendarActionLoading(true);
-    setCalendarMessage('');
-    try {
-      if (calendarConnection?.status === 'connected') {
-        await refreshGoogleCalendar(currentUser.uid);
-        setCalendarMessage('Calendar synced.');
-      } else {
-        await connectAndSyncGoogleCalendar(currentUser.uid);
-        setCalendarMessage('Google Calendar connected.');
-      }
-    } catch (error) {
-      console.error('Calendar sync failed:', error);
-      setCalendarMessage('Calendar sync failed.');
-    } finally {
-      setCalendarActionLoading(false);
     }
   };
 
@@ -178,9 +165,6 @@ export const useTodaysPlanController = () => {
   return {
     loading,
     planning,
-    calendarActionLoading,
-    calendarConnection,
-    calendarMessage,
     planMessage,
     timetableWithCalendar,
     executionTimeline: null,
@@ -190,7 +174,7 @@ export const useTodaysPlanController = () => {
     blockedTasks,
     unscheduledTasks,
     weeklyPlan,
-    planDate: toLocalDateKey(new Date()),
+    planDate: localDateKey,
     forecast,
     nextBestTask,
     currentTask,
@@ -198,9 +182,9 @@ export const useTodaysPlanController = () => {
     blockAwareness,
     currentEnergy,
     planDay,
-    syncCalendar,
     startFromBlock,
     resolveTaskExecution,
     tasks,
+    projects,
   };
 };

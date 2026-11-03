@@ -58,7 +58,8 @@ function recoveryBlocks(timeline, dateKey = BASE) {
   return timeline.blocks
     .filter((block) => block.dateKey === dateKey
       && (block.type === ExecutionBlockType.BUFFER || block.type === ExecutionBlockType.BREAK)
-      && block.recoveryKind !== 'lunch')
+      && block.recoveryKind !== 'lunch'
+      && block.recoveryKind !== 'free')
     .sort((a, b) => a.startMinutes - b.startMinutes);
 }
 

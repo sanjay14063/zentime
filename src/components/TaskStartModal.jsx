@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { HiClock, HiPlay, HiOutlineClock, HiX, HiBan } from 'react-icons/hi';
+import { backdropMotion, modalMotion } from '../ui/motionPresets';
 import { formatTaskDuration } from '../services/taskBehaviorEngine';
 import './TaskStartModal.css';
 
@@ -14,23 +15,20 @@ const TaskStartModal = ({ task, onStart, onDelay, onSkip, onClose }) => {
   return (
     <AnimatePresence>
       <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        className="task-start-overlay"
+        {...backdropMotion}
+        className="zen-overlay"
         onClick={onClose || undefined}
       >
         <motion.div
-          initial={{ scale: 0.96, y: 18 }}
-          animate={{ scale: 1, y: 0 }}
-          exit={{ scale: 0.96, y: 18 }}
+          {...modalMotion}
           onClick={(e) => e.stopPropagation()}
-          className="task-start-modal"
+          className="zen-dialog"
+          style={{ width: 'min(100%, 640px)', maxWidth: '640px' }}
         >
-          <div className="task-start-modal__header">
+          <header className="zen-dialog__header">
             <div>
               <div className="task-start-modal__eyebrow">Task Start Required</div>
-              <h2 className="task-start-modal__title">{task.title}</h2>
+              <h2 className="zen-dialog__title">{task.title}</h2>
             </div>
 
             {onClose && (
@@ -38,7 +36,7 @@ const TaskStartModal = ({ task, onStart, onDelay, onSkip, onClose }) => {
                 <HiX />
               </button>
             )}
-          </div>
+          </header>
 
           <div className="task-start-modal__stats">
             <div className="task-start-modal__stat">

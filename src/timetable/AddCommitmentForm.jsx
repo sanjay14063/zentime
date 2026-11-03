@@ -15,7 +15,7 @@ const AddCommitmentForm = ({ onAddCommitment }) => {
       title,
       start,
       end,
-      color: '#f44336' // Default commitment color
+      color: '#64748b' // Default commitment color (slate, matches block-commitment)
     };
     onAddCommitment(newCommitment);
 
